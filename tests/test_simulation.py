@@ -42,7 +42,7 @@ def test_hausse_lecture_B_gain_latent_impose_une_fois():
 
 
 def test_lecture_B_force_une_vente_si_tresorerie_courte():
-    p = Parametres(lecture_fiscale="B", tresorerie_eur=100_000)
+    p = Parametres(lecture_fiscale="B", tresorerie_eur=100_000, contribution_sociale=False)
     res = simuler(p, chemin(85_000, 170_000, 170_000, 170_000, p=p))
     impot = 0.25 * (300_000 + 40 * 85_000)
     assert res["impot"][0, 0] == pytest.approx(impot)

@@ -18,9 +18,9 @@ def test_lancer_modele_sauts():
     assert out["synthese"]["n_trajectoires"] == 500
     assert len(out["eventail_cours"]["50"]) == 37
     assert out["eventail_cours"]["50"][0] == 85_000
-    assert len(out["capitaux_propres"]["50"]) == 4
+    assert len(out["fonds_propres"]["50"]) == 4
     assert set(out["comparaison"]) == {"A", "B"}
-    assert set(out["protections"]) == {"aucune", "collar", "calls"}
+    assert set(out["protections"]) == {"aucune", "puts", "collar", "calls"}
     assert out["protections"]["calls"]["prime_nette_par_an"] > 0
     assert len(out["histogrammes_resultat_btc"]) == 3
 

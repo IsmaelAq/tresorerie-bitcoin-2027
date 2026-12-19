@@ -1,13 +1,21 @@
 """Options européennes sur le bitcoin (Black-Scholes, sans dividende).
 
-La prime d'une option dont le prix d'exercice est une fraction ``k`` du cours
-est proportionnelle au cours : P(S, kS) = S · P(1, k). On calcule donc une prime
-unitaire scalaire, puis on la multiplie par le cours de chaque trajectoire.
+La prime d'une option dont le prix d'exercice est une fraction ``k`` du cours est
+proportionnelle au cours : P(S, kS) = S · P(1, k). On calcule donc une prime unitaire
+scalaire, puis on la multiplie par le cours de chaque trajectoire.
+
+Ces primes sont théoriques : ce ne sont pas des prix exécutables. Les frais de
+transaction et l'écart achat-vente sont modélisés par ``frais_transaction`` (fraction
+du notionnel couvert, par jambe et par renouvellement). Le collatéral demandé sur les
+calls vendus est immobilisé en trésorerie pendant la durée de l'option
+(``collateral``, fraction du notionnel). Le risque de contrepartie n'est pas modélisé.
 """
 
 import math
 
 from dataclasses import dataclass
+
+STRATEGIES = ("aucune", "puts", "collar", "calls")
 
 
 def _phi(x: float) -> float:
@@ -33,8 +41,9 @@ def prime_relative(type_option: str, k: float, volatilite: float, taux: float = 
 class Couverture:
     """Options d'un an, ouvertes à chaque clôture et dénouées en euros à la suivante.
 
-    ``strategie`` : "aucune", "collar" (put acheté + call vendu) ou "calls" (calls vendus).
-    ``part`` : fraction des bitcoins détenus à l'ouverture qui est couverte.
+    ``strategie`` : "aucune", "puts" (puts achetés), "collar" (put acheté + call vendu)
+    ou "calls" (calls couverts vendus). ``part`` : fraction des bitcoins détenus à
+    l'ouverture qui est couverte.
     """
 
     strategie: str = "aucune"
@@ -43,20 +52,37 @@ class Couverture:
     k_call: float = 1.30
     volatilite: float = 0.55
     taux: float = 0.02
+    frais_transaction: float = 0.0
+    collateral: float = 0.0
 
     def __post_init__(self):
-        if self.strategie not in ("aucune", "collar", "calls"):
+        if self.strategie not in STRATEGIES:
             raise ValueError("stratégie inconnue")
         if not 0.0 <= self.part <= 1.0:
             raise ValueError("part entre 0 et 1")
+        if self.frais_transaction < 0 or self.collateral < 0:
+            raise ValueError("frais et collatéral positifs")
+
+    @property
+    def put(self) -> bool:
+        return self.strategie in ("puts", "collar")
+
+    @property
+    def call(self) -> bool:
+        return self.strategie in ("collar", "calls")
 
     def prime_nette_relative(self) -> float:
-        """Prime payée (>0) ou encaissée (<0) par bitcoin couvert, en fraction du cours."""
-        if self.strategie == "aucune":
-            return 0.0
-        recu = prime_relative("call", self.k_call, self.volatilite, self.taux)
-        paye = prime_relative("put", self.k_put, self.volatilite, self.taux) if self.strategie == "collar" else 0.0
+        """Prime théorique payée (>0) ou encaissée (<0) par bitcoin couvert, en fraction du cours."""
+        paye = prime_relative("put", self.k_put, self.volatilite, self.taux) if self.put else 0.0
+        recu = prime_relative("call", self.k_call, self.volatilite, self.taux) if self.call else 0.0
         return paye - recu
+
+    def frais_relatifs(self) -> float:
+        """Frais et écart achat-vente par bitcoin couvert, en fraction du cours."""
+        return self.frais_transaction * (int(self.put) + int(self.call))
+
+    def collateral_relatif(self) -> float:
+        return self.collateral if self.call else 0.0
 
     def flux_echeance(self, cours_ouverture, cours_echeance):
         """Flux par bitcoin couvert à l'échéance (vectorisé)."""
@@ -64,9 +90,9 @@ class Couverture:
 
         s0 = np.asarray(cours_ouverture, dtype=float)
         s1 = np.asarray(cours_echeance, dtype=float)
-        if self.strategie == "aucune":
-            return np.zeros_like(s1)
-        flux = -np.maximum(s1 - self.k_call * s0, 0.0)
-        if self.strategie == "collar":
+        flux = np.zeros_like(s1)
+        if self.call:
+            flux = flux - np.maximum(s1 - self.k_call * s0, 0.0)
+        if self.put:
             flux = flux + np.maximum(self.k_put * s0 - s1, 0.0)
         return flux

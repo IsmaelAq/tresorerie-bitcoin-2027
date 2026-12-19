@@ -1,31 +1,40 @@
 """Simulation vectorisée d'une trésorerie bitcoin sur plusieurs exercices.
 
-Calendrier mensuel : le mois 0 est la clôture d'ouverture (31/12 de l'année de
-départ). Les clôtures tombent aux mois 12, 24, ... L'impôt d'un exercice est payé
-``mois_paiement_is`` mois après sa clôture (solde de l'IS en mai, acomptes ignorés).
+Calendrier mensuel : le mois 0 est la clôture d'ouverture (31/12 de l'année de départ).
+Les clôtures tombent aux mois 12, 24, ... L'impôt d'un exercice est payé
+``mois_paiement_is`` mois après sa clôture (solde de l'IS en mai ; acomptes ignorés).
 
 Flux de trésorerie en euros :
 * le résultat hors bitcoin est encaissé par douzièmes (approximation : résultat = trésorerie) ;
-* comptabilité de couverture (option) : le résultat des options est différé au bilan
-  tant que le bitcoin couvert est détenu ; il réduit la provision (art. 619-12 et 420-6)
-  et passe en résultat à la cession. Sans elle, une perte sur call vendu passe en
-  résultat alors que le gain latent du bitcoin couvert reste au 4752 ;
-* l'IS est décaissé à sa date ; les primes d'options à chaque clôture ;
-* si la trésorerie passe sous ``tresorerie_minimum``, on vend juste assez de bitcoin
-  (vente forcée). Ce qui manque encore une fois le bitcoin épuisé est un défaut de trésorerie.
+* l'IS est décaissé à sa date ; primes, frais et collatéral des options à chaque clôture ;
+  le règlement des options à l'échéance suivante ;
+* ventes volontaires : une fraction fixe des bitcoins est vendue à chaque clôture ;
+* ventes nécessaires : si la trésorerie libre passe sous ``tresorerie_minimum``, on vend
+  juste assez de bitcoin, en notant le motif (exploitation, impôt ou options). Ce qui manque encore une
+  fois le bitcoin épuisé est un défaut de trésorerie.
+
+Comptabilité (PCG art. 619-12, 619-15) : valeur vénale à la clôture, écart au bilan
+(4742 / 4752), provision pour perte latente, résultat de cession au coût FIFO ou CUMP.
+Comptabilité de couverture (option, art. 628-6 et 628-11) : le résultat des options est
+différé au bilan tant que le bitcoin couvert est détenu ; il réduit la provision (art.
+619-12, renvoi à l'art. 420-6) et passe en résultat à la cession, au prorata. Son
+application suppose une relation de couverture éligible et documentée.
 
 Fonds propres : capitaux propres d'ouverture + résultats nets cumulés (pas de dividende).
-Ils sont comparés au minimum AMF (art. 317-2) et la trésorerie en euros au seuil de
-placement liquide de 130 % (art. 317-3).
+Fonds propres réglementaires = capitaux propres − déductions prudentielles saisies.
+Ils sont comparés au minimum AMF (art. 317-2 ou 321-10 selon le statut) à chaque
+clôture, et la trésorerie libre au seuil de placement liquide de 130 % (art. 317-3 / 321-11).
 """
 
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from .amf import fonds_propres_minimum, seuil_placement_liquide
-from .fiscal import impot_societes, imputer_deficits
+from .amf import exigence
+from .fiscal import PLAFOND_TAUX_REDUIT, impot_societes, imputer_deficits
 from .options import Couverture
+
+MOTIFS = ("impot", "options", "exploitation")
 
 
 @dataclass
@@ -33,17 +42,24 @@ class Parametres:
     lots: list = field(default_factory=lambda: [(40.0, 85_000.0)])   # (quantité, prix unitaire), ordre d'achat
     methode: str = "CUMP"
     tresorerie_eur: float = 2_000_000.0
-    capitaux_propres: float = 4_500_000.0          # y compris le bitcoin au coût
+    capitaux_propres: float = 4_500_000.0          # comptes sociaux, bitcoin compris au coût
+    deductions_prudentielles: float = 0.0
     frais_generaux: float = 1_600_000.0
     encours_geres: float = 400_000_000.0
-    resultat_hors_btc: float = 300_000.0             # résultat annuel avant IS, hors bitcoin
+    statut: str = "FIA_OPCVM"
+    encours_fia: float = 0.0
+    assurance_rc_pro: bool = True
+    resultat_hors_btc: float = 300_000.0           # résultat annuel avant IS, hors bitcoin
     taux_is: float = 0.25
     taux_reduit_pme: bool = False
+    plafond_taux_reduit: float = PLAFOND_TAUX_REDUIT
+    contribution_sociale: bool = True
     lecture_fiscale: str = "A"
     provision_deductible: bool = False
     deficit_reporte: float = 0.0
     frais_cession: float = 0.002
     tresorerie_minimum: float = 0.0
+    vente_volontaire: float = 0.0                  # fraction des bitcoins vendue à chaque clôture
     mois_paiement_is: int = 5
     n_exercices: int = 3
     couverture: Couverture = field(default_factory=Couverture)
@@ -60,21 +76,33 @@ class Parametres:
             raise ValueError("au moins un exercice")
         if not 1 <= self.mois_paiement_is <= 11:
             raise ValueError("mois de paiement de l'IS entre 1 et 11")
+        if not 0.0 <= self.vente_volontaire <= 1.0:
+            raise ValueError("vente volontaire entre 0 et 1")
+        if self.tresorerie_eur < 0 or self.frais_generaux < 0 or self.encours_geres < 0:
+            raise ValueError("trésorerie, frais généraux et encours positifs")
+        if not 0.0 <= self.taux_is < 1.0 or not 0.0 <= self.frais_cession < 1.0:
+            raise ValueError("taux invalides")
 
 
 def mois_necessaires(p: Parametres) -> int:
     return 12 * p.n_exercices + p.mois_paiement_is
 
 
+def exigence_parametres(p: Parametres) -> dict:
+    return exigence(p.statut, p.frais_generaux, p.encours_geres, p.encours_fia, p.assurance_rc_pro)
+
+
 def simuler(p: Parametres, cours: np.ndarray) -> dict:
     """``cours`` : forme (n, m+1) avec m ≥ mois_necessaires(p). Renvoie des tableaux (n, n_exercices)."""
     cours = np.asarray(cours, dtype=float)
     n, colonnes = cours.shape
-    if colonnes - 1 < mois_necessaires(p):
-        raise ValueError(f"il faut au moins {mois_necessaires(p)} mois de trajectoire")
+    T = mois_necessaires(p)
+    if colonnes - 1 < T:
+        raise ValueError(f"il faut au moins {T} mois de trajectoire")
+    if np.any(cours <= 0):
+        raise ValueError("cours strictement positifs attendus")
     E = p.n_exercices
 
-    # lots : quantités par trajectoire, coûts unitaires communs
     q_lots = np.array([q for q, _ in p.lots], dtype=float)
     c_lots = np.array([c for _, c in p.lots], dtype=float)
     if p.methode == "CUMP":
@@ -89,90 +117,118 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
         return lots @ c_lots
 
     tresorerie = np.full(n, p.tresorerie_eur)
+    collateral = np.zeros(n)
     capitaux = np.full(n, p.capitaux_propres)
     deficit = np.full(n, p.deficit_reporte)
     provision = np.zeros(n)
-    base_fiscale_b = cout_total()                  # lecture B : base = coût à l'ouverture
-    realise = np.zeros(n)                           # résultat de cession de l'exercice
+    base_fiscale_b = cout_total()
+    realise = np.zeros(n)
     produits_cession = np.zeros(n)
-    cout_cede = np.zeros(n)
     frais = np.zeros(n)
     is_a_payer = np.zeros(n)
+    couverture_differee = np.zeros(n)
+    liberation = np.zeros(n)
     mois_vente_forcee = np.full(n, -1)
     defaut_tresorerie = np.zeros(n, dtype=bool)
     btc_vendus_force = np.zeros(n)
-    couverture_differee = np.zeros(n)              # résultat de couverture en attente (art. 628-11)
-    liberation = np.zeros(n)
+    btc_vendus_volontaire = np.zeros(n)
+    ventes = {m: np.zeros(n) for m in MOTIFS}
+    ventes["volontaire"] = np.zeros(n)
+    tresorerie_mensuelle = np.zeros((n, T + 1))
+    valeur_totale_max = tresorerie + quantite() * cours[:, 0]
+    drawdown_tresorerie = np.zeros(n)
 
-    minimum_amf = fonds_propres_minimum(p.frais_generaux, p.encours_geres)
-    seuil_liquide = seuil_placement_liquide(minimum_amf)
+    ex = exigence_parametres(p)
+    minimum_amf, seuil_liquide = ex["minimum"], ex["seuil_placement"]
     cv = p.couverture
-    prime_rel = cv.prime_nette_relative()
+    prime_rel, frais_rel, coll_rel = cv.prime_nette_relative(), cv.frais_relatifs(), cv.collateral_relatif()
     q_couverts = np.zeros(n)
     cours_ouverture = cours[:, 0].copy()
 
-    def ouvrir_couverture(t):
-        nonlocal q_couverts, tresorerie
-        q_couverts = cv.part * quantite() if cv.strategie != "aucune" else np.zeros(n)
-        cours_ouverture[:] = cours[:, t]
-        tresorerie = tresorerie - prime_rel * q_couverts * cours[:, t]
+    def ceder(t, q_vente):
+        """Cède q_vente bitcoins au cours du mois t ; renvoie le produit net de frais."""
+        nonlocal lots
+        s = cours[:, t]
+        q_dispo = quantite()
+        cumul = np.cumsum(lots, axis=1)
+        pris = np.clip(q_vente[:, None] - (cumul - lots), 0.0, lots)
+        cout = pris @ c_lots
+        lots = lots - pris
+        produit = q_vente * s
+        f = produit * p.frais_cession
+        produits_cession[:] += produit
+        realise[:] += produit - cout
+        frais[:] += f
+        fraction = np.where(q_dispo > 0, q_vente / np.where(q_dispo > 0, q_dispo, 1.0), 0.0)
+        liberation[:] += couverture_differee * fraction
+        couverture_differee[:] -= couverture_differee * fraction
+        return produit - f
 
-    def vendre_si_besoin(t):
-        nonlocal tresorerie, lots
+    def vendre_si_besoin(t, motif):
+        nonlocal tresorerie
         manque = p.tresorerie_minimum - tresorerie
         besoin = manque > 1e-9
         if not besoin.any():
             return
         s = cours[:, t]
-        q_dispo = quantite()
-        q_vente = np.where(besoin, np.minimum(q_dispo, manque / (s * (1.0 - p.frais_cession))), 0.0)
-        # coût de sortie : FIFO par cumul des lots (un seul lot en CUMP)
-        cumul = np.cumsum(lots, axis=1)
-        avant = cumul - lots
-        pris = np.clip(q_vente[:, None] - avant, 0.0, lots)
-        cout = pris @ c_lots
-        lots = lots - pris
-        produit = q_vente * s
-        f = produit * p.frais_cession
-        tresorerie = tresorerie + produit - f
-        produits_cession[:] += produit
-        cout_cede[:] += cout
-        realise[:] += produit - cout
-        fraction = np.where(q_dispo > 0, q_vente / np.where(q_dispo > 0, q_dispo, 1.0), 0.0)
-        liberation[:] += couverture_differee * fraction
-        couverture_differee[:] -= couverture_differee * fraction
-        frais[:] += f
+        q_vente = np.where(besoin, np.minimum(quantite(), manque / (s * (1.0 - p.frais_cession))), 0.0)
+        net = ceder(t, q_vente)
+        tresorerie = tresorerie + net
+        ventes[motif][:] += net
         btc_vendus_force[:] += q_vente
         nouvelle = besoin & (q_vente > 0) & (mois_vente_forcee < 0)
         mois_vente_forcee[nouvelle] = t
         defaut_tresorerie[:] |= besoin & (tresorerie < p.tresorerie_minimum - 1e-6)
 
-    sorties = {k: np.zeros((n, E)) for k in (
-        "cours", "quantite", "valeur_venale", "cout", "compte_4752", "provision", "variation_provision",
-        "resultat_cession", "resultat_options", "resultat_btc", "resultat_fiscal", "impot",
-        "resultat_net", "capitaux_propres", "couverture_differee", "prime_nette", "hausse_abandonnee", "tresorerie", "sous_minimum", "sous_seuil_liquide")}
-    tresorerie_apres_is = np.zeros((n, E))
+    def ouvrir_couverture(t):
+        nonlocal q_couverts, tresorerie, collateral
+        q_couverts = cv.part * quantite() if cv.strategie != "aucune" else np.zeros(n)
+        cours_ouverture[:] = cours[:, t]
+        notionnel = q_couverts * cours[:, t]
+        collateral = coll_rel * notionnel
+        tresorerie = tresorerie - (prime_rel + frais_rel) * notionnel - collateral
+        vendre_si_besoin(t, "options")
 
+    cles = ("cours", "quantite", "valeur_venale", "cout", "compte_4752", "compte_4742", "provision",
+            "variation_provision", "resultat_cession", "resultat_options", "couverture_differee",
+            "prime_nette", "frais_options", "hausse_abandonnee", "resultat_btc", "resultat_comptable_av_is",
+            "reintegrations", "resultat_fiscal", "base_imposable", "impot", "resultat_net", "capitaux_propres",
+            "fonds_propres_reglementaires", "marge_reglementaire", "tresorerie", "tresorerie_libre",
+            "collateral", "mois_couverts", "sous_minimum", "sous_seuil_liquide", "impot_decaisse",
+            "tresorerie_apres_is")
+    sorties = {k: np.zeros((n, E)) for k in cles}
+
+    tresorerie_mensuelle[:, 0] = tresorerie
     ouvrir_couverture(0)
-    vendre_si_besoin(0)
     exercice_paye = 0
-    for t in range(1, mois_necessaires(p) + 1):
+    for t in range(1, T + 1):
         tresorerie = tresorerie + p.resultat_hors_btc / 12.0
+        vendre_si_besoin(t, "exploitation")
         if t % 12 == 0 and t // 12 <= E:
             k = t // 12 - 1
             s = cours[:, t]
-            resultat_options = q_couverts * (cv.flux_echeance(cours_ouverture, s) - prime_rel * cours_ouverture)
+            if p.vente_volontaire > 0:
+                q_v = p.vente_volontaire * quantite()
+                net = ceder(t, q_v)
+                tresorerie = tresorerie + net
+                ventes["volontaire"][:] += net
+                btc_vendus_volontaire[:] += q_v
+            flux = q_couverts * cv.flux_echeance(cours_ouverture, s)
+            resultat_options = flux - q_couverts * (prime_rel + frais_rel) * cours_ouverture
+            tresorerie = tresorerie + flux + collateral
             sorties["prime_nette"][:, k] = prime_rel * q_couverts * cours_ouverture
-            sorties["hausse_abandonnee"][:, k] = q_couverts * np.maximum(s - cv.k_call * cours_ouverture, 0.0) \
-                if cv.strategie != "aucune" else 0.0
+            sorties["frais_options"][:, k] = frais_rel * q_couverts * cours_ouverture
+            sorties["hausse_abandonnee"][:, k] = (q_couverts * np.maximum(s - cv.k_call * cours_ouverture, 0.0)
+                                                  if cv.call else 0.0)
+            collateral = np.zeros(n)
             if p.comptabilite_couverture:
                 couverture_differee += resultat_options
                 options_compta = liberation.copy()
             else:
                 options_compta = resultat_options + liberation
-            tresorerie = tresorerie + q_couverts * cv.flux_echeance(cours_ouverture, s)
             vv = quantite() * s
             cout = cout_total()
+            ecart = vv - cout
             nouvelle_provision = np.maximum(cout - vv - couverture_differee, 0.0)
             dprov = nouvelle_provision - provision
             resultat_btc = realise + options_compta - dprov - frais
@@ -180,56 +236,69 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             if p.lecture_fiscale == "A":
                 fiscal = resultat_av_is + (0.0 if p.provision_deductible else dprov)
             else:
-                variation_b = vv + produits_cession - base_fiscale_b
-                fiscal = p.resultat_hors_btc - frais + resultat_options + variation_b
+                fiscal = p.resultat_hors_btc - frais + resultat_options + (vv + produits_cession - base_fiscale_b)
                 base_fiscale_b = vv.copy()
             base, deficit = imputer_deficits(fiscal, deficit)
-            impot = impot_societes(base, p.taux_reduit_pme, p.taux_is)
+            impot = impot_societes(base, p.taux_reduit_pme, p.taux_is, p.plafond_taux_reduit, p.contribution_sociale)
             resultat_net = resultat_av_is - impot
             capitaux = capitaux + resultat_net
             provision = nouvelle_provision
-            sorties["cours"][:, k] = s
-            sorties["quantite"][:, k] = quantite()
-            sorties["valeur_venale"][:, k] = vv
-            sorties["cout"][:, k] = cout
-            sorties["compte_4752"][:, k] = np.maximum(vv - cout, 0.0)
-            sorties["provision"][:, k] = provision
-            sorties["variation_provision"][:, k] = dprov
-            sorties["resultat_cession"][:, k] = realise
-            sorties["resultat_options"][:, k] = resultat_options
-            sorties["couverture_differee"][:, k] = couverture_differee
-            sorties["resultat_btc"][:, k] = resultat_btc
-            sorties["resultat_fiscal"][:, k] = fiscal
-            sorties["impot"][:, k] = impot
-            sorties["resultat_net"][:, k] = resultat_net
-            sorties["capitaux_propres"][:, k] = capitaux
-            sorties["tresorerie"][:, k] = tresorerie
-            sorties["sous_minimum"][:, k] = capitaux < minimum_amf
-            sorties["sous_seuil_liquide"][:, k] = tresorerie < np.minimum(capitaux, seuil_liquide)
+            fpr = capitaux - p.deductions_prudentielles
+            ecrire = {
+                "cours": s, "quantite": quantite(), "valeur_venale": vv, "cout": cout,
+                "compte_4752": np.maximum(ecart, 0.0), "compte_4742": np.maximum(-ecart, 0.0),
+                "provision": provision, "variation_provision": dprov, "resultat_cession": realise,
+                "resultat_options": resultat_options, "couverture_differee": couverture_differee,
+                "resultat_btc": resultat_btc, "resultat_comptable_av_is": resultat_av_is,
+                "reintegrations": fiscal - resultat_av_is, "resultat_fiscal": fiscal, "base_imposable": base,
+                "impot": impot, "resultat_net": resultat_net, "capitaux_propres": capitaux,
+                "fonds_propres_reglementaires": fpr, "marge_reglementaire": fpr - minimum_amf,
+                "sous_minimum": fpr < minimum_amf,
+            }
+            for cle, v in ecrire.items():
+                sorties[cle][:, k] = v
             is_a_payer = impot
             realise[:] = 0.0
-            liberation[:] = 0.0
             produits_cession[:] = 0.0
-            cout_cede[:] = 0.0
             frais[:] = 0.0
+            liberation[:] = 0.0
+            vendre_si_besoin(t, "options")
             if k + 1 < E:
                 ouvrir_couverture(t)
             else:
                 q_couverts = np.zeros(n)
-            vendre_si_besoin(t)
+            sorties["tresorerie"][:, k] = tresorerie + collateral
+            sorties["tresorerie_libre"][:, k] = tresorerie
+            sorties["collateral"][:, k] = collateral
+            sorties["mois_couverts"][:, k] = tresorerie / max(p.frais_generaux / 12.0, 1e-9)
+            sorties["sous_seuil_liquide"][:, k] = tresorerie < np.minimum(fpr, seuil_liquide)
         if t > 12 and (t - p.mois_paiement_is) % 12 == 0 and exercice_paye < E:
             tresorerie = tresorerie - is_a_payer
-            vendre_si_besoin(t)
-            tresorerie_apres_is[:, exercice_paye] = tresorerie
+            sorties["impot_decaisse"][:, exercice_paye] = is_a_payer
+            vendre_si_besoin(t, "impot")
+            sorties["tresorerie_apres_is"][:, exercice_paye] = tresorerie
             exercice_paye += 1
+        tresorerie_mensuelle[:, t] = tresorerie + collateral
+        total = tresorerie + collateral + quantite() * cours[:, t]
+        valeur_totale_max = np.maximum(valeur_totale_max, total)
+        drawdown_tresorerie = np.maximum(drawdown_tresorerie, 1.0 - total / valeur_totale_max)
 
+    sommets = np.maximum.accumulate(cours[:, : T + 1], axis=1)
     sorties.update({
         "minimum_amf": minimum_amf,
         "seuil_liquide": seuil_liquide,
+        "exigence": ex,
         "mois_vente_forcee": mois_vente_forcee,
         "btc_vendus_force": btc_vendus_force,
+        "btc_vendus_volontaire": btc_vendus_volontaire,
+        "ventes_impot": ventes["impot"],
+        "ventes_options": ventes["options"],
+        "ventes_exploitation": ventes["exploitation"],
+        "ventes_volontaires": ventes["volontaire"],
         "defaut_tresorerie": defaut_tresorerie,
-        "tresorerie_apres_is": tresorerie_apres_is,
+        "tresorerie_mensuelle": tresorerie_mensuelle,
+        "drawdown_btc": np.max(1.0 - cours[:, : T + 1] / sommets, axis=1),
+        "drawdown_tresorerie": drawdown_tresorerie,
         "prime_nette_relative": prime_rel,
     })
     return sorties
@@ -238,30 +307,48 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
 def synthese(res: dict, annee_depart: int = 2026) -> dict:
     """Indicateurs agrégés, prêts à afficher (types Python simples)."""
     n, E = res["capitaux_propres"].shape
+
     def q(a, pct):
         v = np.percentile(a, pct, axis=0)
         return [float(x) for x in np.ravel(v)]
+
     vf = res["mois_vente_forcee"]
     annees = {}
     for m in vf[vf >= 0]:
         annee = annee_depart + -(-int(m) // 12)       # mois 1 à 12 : année de départ + 1
         annees[annee] = annees.get(annee, 0) + 1
+    quantiles = lambda cle, pcts=(5, 25, 50, 75, 95): {str(p): q(res[cle], p) for p in pcts}
+    forcees = res["ventes_impot"] + res["ventes_options"] + res["ventes_exploitation"]
     return {
         "n_trajectoires": int(n),
         "exercices": [annee_depart + k + 1 for k in range(E)],
         "minimum_amf": float(res["minimum_amf"]),
         "seuil_liquide": float(res["seuil_liquide"]),
+        "exigence": res["exigence"],
         "proba_sous_minimum": float(res["sous_minimum"].any(axis=1).mean()),
         "proba_sous_seuil_liquide": float(res["sous_seuil_liquide"].any(axis=1).mean()),
         "proba_vente_forcee": float((vf >= 0).mean()),
+        "proba_vente_impot": float((res["ventes_impot"] > 0).mean()),
+        "proba_vente_options": float((res["ventes_options"] > 0).mean()),
+        "proba_vente_exploitation": float((res["ventes_exploitation"] > 0).mean()),
         "proba_defaut_tresorerie": float(res["defaut_tresorerie"].mean()),
         "ventes_forcees_par_annee": {str(k): v / n for k, v in sorted(annees.items())},
+        "vente_forcee_mediane_si_vente": float(np.median(forcees[vf >= 0])) if (vf >= 0).any() else 0.0,
+        "ventes_volontaires_mediane": float(np.median(res["ventes_volontaires"])),
         "impot_cumule_quantiles": q(res["impot"].sum(axis=1), [5, 50, 95]),
-        "impot_quantiles": {str(p): q(res["impot"], p) for p in (5, 50, 95)},
-        "resultat_btc_quantiles": {str(p): q(res["resultat_btc"], p) for p in (5, 25, 50, 75, 95)},
-        "capitaux_propres_quantiles": {str(p): q(res["capitaux_propres"], p) for p in (5, 25, 50, 75, 95)},
-        "cours_quantiles": {str(p): q(res["cours"], p) for p in (5, 25, 50, 75, 95)},
+        "impot_quantiles": quantiles("impot", (5, 50, 95)),
+        "resultat_btc_quantiles": quantiles("resultat_btc"),
+        "capitaux_propres_quantiles": quantiles("capitaux_propres"),
+        "marge_quantiles": quantiles("marge_reglementaire"),
+        "marge_min_quantiles": q(res["marge_reglementaire"].min(axis=1), [5, 50]),
+        "tresorerie_quantiles": quantiles("tresorerie_libre"),
+        "mois_couverts_quantiles": quantiles("mois_couverts", (5, 50, 95)),
+        "cours_quantiles": quantiles("cours"),
         "provision_max_quantiles": q(res["provision"].max(axis=1), [50, 95]),
+        "drawdown_btc_quantiles": q(res["drawdown_btc"], [50, 95]),
+        "drawdown_tresorerie_quantiles": q(res["drawdown_tresorerie"], [50, 95]),
         "gain_latent_median": q(res["compte_4752"], 50),
+        "fiscal_median": {k: q(res[k], 50) for k in ("resultat_comptable_av_is", "reintegrations", "resultat_fiscal",
+                                                    "base_imposable", "impot", "impot_decaisse")},
         "part_resultat_btc_nul": float((np.abs(res["resultat_btc"][:, 0]) < 1.0).mean()),
     }

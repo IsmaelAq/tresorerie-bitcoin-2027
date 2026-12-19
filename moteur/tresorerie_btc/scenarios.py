@@ -2,7 +2,8 @@
 
 Deux générateurs, tous deux reproductibles avec une graine :
 
-* ``reechantillonnage`` : rééchantillonnage par blocs de l'historique quotidien.
+* ``reechantillonnage`` : rééchantillonnage par blocs de l'historique quotidien,
+  avec ou sans sa tendance passée.
   Un mois = 30 jours de cotation (le bitcoin cote tous les jours). Un bloc de
   ``mois_par_bloc`` mois consécutifs garde l'enchaînement des rendements
   (périodes calmes et agitées).
@@ -22,9 +23,18 @@ def rendements_log(cours) -> np.ndarray:
 
 
 def reechantillonnage(rendements_quotidiens, n_trajectoires: int, n_mois: int,
-                      mois_par_bloc: int = 3, graine: int = 2027) -> np.ndarray:
-    """Rendements log mensuels, forme (n_trajectoires, n_mois)."""
+                      mois_par_bloc: int = 3, graine: int = 2027, tendance_annuelle=None) -> np.ndarray:
+    """Rendements log mensuels, forme (n_trajectoires, n_mois).
+
+    ``tendance_annuelle`` : si elle est donnée, la moyenne des rendements log quotidiens
+    est remplacée par ln(1 + tendance) / 365. La volatilité, les queues et l'enchaînement
+    des rendements de l'historique sont conservés ; seule la tendance passée est retirée.
+    """
     r = np.asarray(rendements_quotidiens, dtype=float)
+    if tendance_annuelle is not None:
+        if tendance_annuelle <= -1:
+            raise ValueError("tendance annuelle supérieure à -100 %")
+        r = r - r.mean() + np.log1p(tendance_annuelle) / 365.0
     fenetre = JOURS_PAR_MOIS * mois_par_bloc
     if len(r) < fenetre + 1:
         raise ValueError("historique trop court pour cette longueur de bloc")
@@ -62,3 +72,10 @@ def trajectoires(cours_initial: float, rendements_mensuels) -> np.ndarray:
     r = np.asarray(rendements_mensuels, dtype=float)
     cumul = np.cumsum(r, axis=1)
     return cours_initial * np.exp(np.concatenate([np.zeros((r.shape[0], 1)), cumul], axis=1))
+
+
+def drawdown_maximal(cours) -> np.ndarray:
+    """Plus forte baisse depuis un sommet, par trajectoire (fraction positive)."""
+    c = np.asarray(cours, dtype=float)
+    sommets = np.maximum.accumulate(c, axis=1)
+    return np.max(1.0 - c / sommets, axis=1)
