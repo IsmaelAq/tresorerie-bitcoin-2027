@@ -13,6 +13,7 @@ function contenuDiapos() {
   const sc = st && (st.krach_reprise || st.severe);
   const dp = d && d.dp;
   const attente = `<p class="pres-attente">${t("pres.attente")}</p>`;
+  const fictif = estExempleType() ? `<p class="pres-fictif">${t("pres.fictif")}</p>` : "";
   const seuilTxt = (x) => (x != null ? "-" + pct(-x, 0) : t("hero.dp.aucun"));
   return [
     `<p class="pres-etape">1 / ${N_DIAPOS}</p><h2>${t("pres.1.titre")}</h2>
@@ -23,7 +24,7 @@ function contenuDiapos() {
        <p class="pres-sous">${bas ? t("pres.2.seuil", { p: compact(bas.cours) }) : t("hero.resiste")}</p>
        <div class="pres-chiffres"><div><b>${proba(d.pMin, d.n)}</b><span>${t("hero.l.pmin", { e: d.E })}</span></div>
        <div><b>${proba(d.pVente, d.n)}</b><span>${t("hero.l.pvente")}</span></div>
-       <div><b>${compact(d.margeP5)}</b><span>${t("tb.k.point_bas")}</span></div></div>` : attente}`,
+       <div><b>${compact(d.margeP5)}</b><span>${t("tb.k.point_bas")}</span></div></div>${fictif}` : attente}`,
     `<p class="pres-etape">3 / ${N_DIAPOS}</p><h2>${t("pres.3.titre")}</h2>
      ${sc ? `<p class="pres-sous">${t(st.krach_reprise ? "pres.3.krach" : "pres.3.severe")}</p>
        <div class="pres-chiffres"><div><b>${compact(sc.provision)}</b><span>${t("stress.l.provision")}</span></div>

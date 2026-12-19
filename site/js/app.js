@@ -302,8 +302,15 @@ function changer(f, valeur) {
   etat.params[f.id] = valeur;
   apresChangement(!!f.recharge, f);
 }
+/* Les valeurs par défaut décrivent une société de gestion type, avec des chiffres fictifs :
+   on le dit tant qu'elles n'ont pas été remplacées. */
+function estExempleType() {
+  const p = etat.params, champs = ["capitaux_propres", "frais_generaux", "encours_geres", "tresorerie_eur", "resultat_hors_btc", "part_revenus_btc", "statut"];
+  return champs.every((k) => String(p[k]) === String(DEFAUTS[k])) && JSON.stringify(p.lots) === JSON.stringify(DEFAUTS.lots);
+}
 function apresChangement(recharger, f) {
   enregistrerBrouillon();
+  const ex = $("exemple-type"); if (ex) ex.hidden = !estExempleType();
   if (etat.resultats && !etat.modifie) { etat.modifie = true; document.querySelectorAll(".signal-modifie").forEach((e) => { e.hidden = false; }); }
   if (!f || ["statut", "frais_generaux", "encours_geres", "encours_fia", "assurance_rc_pro"].includes(f.id)) majExigence();
   if (recharger) { rendreVue(etat.vue); return; }
@@ -574,6 +581,7 @@ function rendreTableau() {
   const mobile = window.matchMedia("(max-width: 900px)").matches;
   v.innerHTML = `<div class="tableau-bord">
     <aside class="panneau-hypotheses"><details id="det-hyp" ${!mobile || !r ? "open" : ""}><summary><h2>${t("tb.hypotheses")}</h2><span class="aide">${t("tb.hypotheses_note")}</span></summary>
+      <p class="exemple-type" id="exemple-type" ${estExempleType() ? "" : "hidden"}>${t("tb.exemple_type")}</p>
       <div class="champs-colonne" id="champs-tableau"></div>
       <div class="pied-panneau"><p class="signal-modifie" ${etat.modifie ? "" : "hidden"}>${t("tb.modifie")}</p><div id="lancer-tableau"></div>
       <a href="#simulation" class="lien-fleche">${t("tb.tous_parametres")}</a></div></details></aside>
@@ -704,7 +712,7 @@ function majDonneesTableau() {
   const bas = d.inverse && d.inverse.minimum.baisse, haut = d.inverse && d.inverse.minimum.hausse;
   const phrase = !d.inverse ? "" : bas ? t("hero.seuil", { c: pct(-bas.choc, 0), p: compact(bas.cours) }) : t("hero.resiste");
   $("hero").className = "hero " + niv;
-  $("hero-texte").innerHTML = `<p class="sur-titre">${d.apercu ? `<span class="pastille-direct"></span>${t("hero.apercu", { n: nombre(d.n) })}` : t("hero.complet", { n: nombre(d.n), e: d.E })}</p>
+  $("hero-texte").innerHTML = `<p class="sur-titre">${estExempleType() ? `<span class="etiquette-fictif">${t("tb.exemple_court")}</span>` : ""}${d.apercu ? `<span class="pastille-direct"></span>${t("hero.apercu", { n: nombre(d.n) })}` : t("hero.complet", { n: nombre(d.n), e: d.E })}</p>
     <h2 class="hero-phrase">${phrase}</h2>
     <div class="hero-chiffres">
       <div><span class="valeur">${bas ? "-" + pct(-bas.choc, 0) : t("hero.aucun")}</span><span class="etiquette">${t(bas ? "hero.l.seuil" : "hero.l.seuil_aucun")}</span></div>

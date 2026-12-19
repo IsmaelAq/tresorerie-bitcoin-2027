@@ -502,3 +502,7 @@ body.en-presentation { overflow: hidden; }
 .legende-statuts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--gris); }
 .legende-statuts i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .puce-livre { background: var(--turquoise); } .puce-stage { background: var(--nuit); } .puce-propose { background: var(--orange); }
+.exemple-type { margin: 10px 12px 4px; padding: 8px 10px; border-radius: 6px; background: #FBF3EA; color: #7A4A12; font-size: 12.5px; line-height: 1.4; }
+.exemple-type[hidden] { display: none; }
+.etiquette-fictif { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--orange); border: 1px solid #F0D9BE; background: #FBF3EA; padding: 2px 6px; border-radius: 4px; }
+.pres-fictif { margin-top: 18px; color: rgba(255,255,255,.6); font-size: 14px; }

@@ -89,6 +89,7 @@ const T = () => w.__test;
 
   // Vue d'ensemble
   verifier(texte("hero-texte").length > 40, "chiffre héros affiché");
+  verifier(!d.getElementById("exemple-type").hidden && /fictif/.test(texte("hero")), "exemple signalé comme fictif");
   verifier(d.querySelector(".hero-dp"), "double peine affichée (part des revenus liée au bitcoin par défaut)");
   verifier(d.querySelector(".position-simple"), "mode Simplifié : position en quantité + prix de revient moyen");
   verifier(!d.querySelector("#champs-tableau table"), "mode Simplifié : pas de tableau des achats");
@@ -104,6 +105,7 @@ const T = () => w.__test;
   const champ = d.querySelector("#f-capitaux_propres");
   champ.value = "1 000 000"; champ.dispatchEvent(new w.Event("input"));
   verifier(await attendreQue(() => /Aperçu|Live/.test(texte("hero")), 15000), "aperçu en direct après une saisie");
+  verifier(d.getElementById("exemple-type").hidden, "mention « exemple fictif » retirée après modification");
   const q = d.querySelector("#f-quantite");
   q.value = "30"; q.dispatchEvent(new w.Event("input"));
   verifier(T().etat().params.lots.length === 1 && T().etat().params.lots[0][0] === 30, "position simplifiée : les achats sont regroupés en un seul");

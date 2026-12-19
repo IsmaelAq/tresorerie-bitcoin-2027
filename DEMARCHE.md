@@ -27,6 +27,13 @@ la valeur du bitcoin au bilan. Le simulateur mesure cette **double peine** sépa
 5. **Rendre le résultat lisible** : un chiffre clé par écran, un aperçu qui réagit à chaque curseur, un mode
    présentation de cinq écrans.
 
+## Un exemple, pas les chiffres de Melanion
+
+Les valeurs par défaut décrivent une société de gestion type, avec des chiffres fictifs : capitaux propres, frais
+généraux, achats de bitcoin, part des revenus liée au cours. Je n'ai pas accès à vos comptes, et je n'ai rien
+inventé en votre nom. Le site le signale tant que ces valeurs n'ont pas été remplacées ; tous les résultats se
+recalculent avec les chiffres réels (par exemple la trésorerie de 50 M€ annoncée en septembre 2025).
+
 ## Ce que le simulateur calcule
 
 Monte-Carlo (historique BTC/EUR rééchantillonné ou modèle à sauts), sur 1 à 5 exercices : provision, résultat,
