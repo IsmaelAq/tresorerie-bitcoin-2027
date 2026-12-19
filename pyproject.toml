@@ -1,0 +1,10 @@
+[project]
+name = "tresorerie-btc"
+version = "0.1.0"
+description = "Simulateur de trésorerie bitcoin face au règlement ANC 2026-01 et au RG AMF"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
+
+[tool.pytest.ini_options]
+pythonpath = ["moteur"]
+testpaths = ["tests"]
