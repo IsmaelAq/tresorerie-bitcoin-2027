@@ -7,60 +7,47 @@
 <meta name="description" content="Bitcoin Treasury Risk Simulator : conséquences comptables (ANC 2026-01), fiscales, réglementaires (RG AMF) et de liquidité d'une trésorerie en bitcoin. Calcul en Python dans le navigateur.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=7">
+<link rel="stylesheet" href="css/app.css?v=8">
 </head>
 <body>
-<div class="coque">
-  <aside class="laterale">
-    <div class="marque"><b data-t="app.titre">Simulateur de risque de trésorerie bitcoin</b><span>ANC 2026-01 · RG AMF</span></div>
-    <nav id="navigation" data-t-label="app.titre">
-      <a href="#accueil" data-vue="accueil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span data-t="nav.accueil">Vue d'ensemble</span></a>
-      <a href="#simulation" data-vue="simulation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/></svg><span data-t="nav.simulation">Nouvelle simulation</span></a>
-      <a href="#resultats" data-vue="resultats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span data-t="nav.resultats">Résultats</span></a>
-      <a href="#stress" data-vue="stress"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5l6 7 4-4 8 10"/><path d="M21 13v5h-5"/></svg><span data-t="nav.stress">Stress tests</span></a>
-      <a href="#couverture" data-vue="couverture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span data-t="nav.couverture">Couverture</span></a>
-      <a href="#politiques" data-vue="politiques"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 4"/></svg><span data-t="nav.politiques">Politiques de trésorerie</span></a>
-      <a href="#methodologie" data-vue="methodologie"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6"/></svg><span data-t="nav.methodologie">Méthodologie</span></a>
-      <a href="#reglages" data-vue="reglages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span data-t="nav.reglages">Réglages</span></a>
-    </nav>
-    <div class="bas" id="info-donnees"></div>
-  </aside>
-
-  <div class="contenu">
-    <header class="entete">
-      <span class="titre-vue" id="titre-vue"></span>
-      <div class="reglages-rapides">
-        <div class="bascule" role="group" data-t-label="mode.label" id="bascule-mode">
-          <button type="button" data-mode="simplifie" data-t="mode.simplifie">Simplifié</button>
-          <button type="button" data-mode="expert" data-t="mode.expert">Expert</button>
-        </div>
-        <div class="bascule" role="group" data-t-label="langue.label" id="bascule-langue">
-          <button type="button" data-langue="fr" lang="fr">FR</button>
-          <button type="button" data-langue="en" lang="en">EN</button>
-        </div>
+<header class="entete">
+  <div class="entete-haut">
+    <a class="marque" href="#tableau"><span class="logo" aria-hidden="true">₿</span><span><b data-t="app.titre">Simulateur de risque de trésorerie bitcoin</b><small>ANC 2026-01 · RG AMF</small></span></a>
+    <div class="reglages-rapides">
+      <div class="bascule" role="group" data-t-label="mode.label" id="bascule-mode">
+        <button type="button" data-mode="simplifie" data-t="mode.simplifie">Simplifié</button>
+        <button type="button" data-mode="expert" data-t="mode.expert">Avancé</button>
       </div>
-    </header>
-    <main>
-      <div id="etat" class="etat" role="status" aria-live="polite"><span id="etat-texte"></span><div class="progression" id="progression" hidden><i></i></div></div>
-      <section class="vue" id="vue-accueil"></section>
-      <section class="vue" id="vue-simulation" hidden></section>
-      <section class="vue" id="vue-resultats" hidden></section>
-      <section class="vue" id="vue-stress" hidden></section>
-      <section class="vue" id="vue-couverture" hidden></section>
-      <section class="vue" id="vue-politiques" hidden></section>
-      <section class="vue" id="vue-methodologie" hidden></section>
-      <section class="vue" id="vue-reglages" hidden></section>
-    </main>
-    <p class="pied" id="pied"></p>
+      <div class="bascule petite" role="group" data-t-label="langue.label" id="bascule-langue">
+        <button type="button" data-langue="fr" lang="fr">FR</button>
+        <button type="button" data-langue="en" lang="en">EN</button>
+      </div>
+      <a href="#reglages" class="icone" data-t-label="nav.reglages" title="" id="lien-reglages"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M9 4v6l3-2 3 2V4"/></svg></a>
+    </div>
   </div>
-</div>
+  <nav id="navigation" data-t-label="app.titre">
+    <a href="#tableau" data-vue="tableau" data-t="nav.tableau">Vue d'ensemble</a>
+    <a href="#simulation" data-vue="simulation" data-t="nav.simulation">Simulation</a>
+    <a href="#analyse" data-vue="analyse" data-t="nav.analyse">Analyse des risques</a>
+    <a href="#methodologie" data-vue="methodologie" data-t="nav.methodologie">Méthodologie</a>
+  </nav>
+</header>
+<div id="etat" class="etat" role="status" aria-live="polite" hidden><span id="etat-texte"></span><div class="progression" id="progression" hidden><i></i></div></div>
+<main>
+  <section class="vue" id="vue-tableau"></section>
+  <section class="vue" id="vue-simulation" hidden></section>
+  <section class="vue" id="vue-analyse" hidden></section>
+  <section class="vue" id="vue-methodologie" hidden></section>
+  <section class="vue" id="vue-reglages" hidden></section>
+</main>
+<footer class="pied"><p id="pied"></p><p id="info-donnees"></p></footer>
 
 <dialog id="dialogue" aria-labelledby="dialogue-titre"><div class="contenu-dialogue" id="dialogue-contenu"></div></dialog>
 <article id="rapport"></article>
 
-<script src="js/i18n.js?v=7"></script>
-<script src="js/methodologie.js?v=7"></script>
-<script src="js/graphiques.js?v=7"></script>
-<script src="js/app.js?v=7"></script>
+<script src="js/i18n.js?v=8"></script>
+<script src="js/methodologie.js?v=8"></script>
+<script src="js/graphiques.js?v=8"></script>
+<script src="js/app.js?v=8"></script>
 </body>
 </html>
