@@ -126,7 +126,7 @@ details.avances[open] > summary { margin-bottom: 14px; }
 .synthese p { margin: 0 0 8px; color: var(--encre-2); line-height: 1.6; }
 .graphe-entete { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .graphe-entete span { color: var(--gris); font-size: 12px; }
-.graphe svg { width: 100%; height: auto; display: block; }
+.graphe svg { width: 100%; height: auto; max-height: 380px; display: block; margin: 0 auto; }
 .g-axe { font: 11px var(--mono); fill: var(--gris); }
 .g-note { font: 600 11px var(--sans); }
 .infobulle { position: absolute; z-index: 3; background: var(--nuit); color: #fff; border-radius: 8px; padding: 8px 10px; font: 12px/1.45 var(--mono); pointer-events: none; min-width: 170px; box-shadow: 0 4px 14px rgba(20, 35, 60, .2); }
