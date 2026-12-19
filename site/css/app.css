@@ -201,3 +201,4 @@ dialog .contenu-dialogue { padding: 24px; display: flex; flex-direction: column;
   .kpi .valeur { font-size: 22px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .progression i { transition: none; } }
+#g-resultat { max-width: 820px; margin: 0 auto; }
