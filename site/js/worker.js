@@ -3,7 +3,7 @@
 
 importScripts("https://cdn.jsdelivr.net/pyodide/v0.29.5/full/pyodide.js");
 
-const MODULES = ["__init__", "amf", "comptes", "fiscal", "options", "scenarios", "simulation", "stress", "interface"];
+const MODULES = ["__init__", "amf", "comptes", "fiscal", "options", "scenarios", "simulation", "stress", "analyses", "interface"];
 let interfacePy = null;
 
 async function demarrer() {
@@ -27,7 +27,7 @@ async function demarrer() {
 }
 const pret = demarrer().catch((e) => self.postMessage({ type: "echec", message: String(e && e.message || e) }));
 
-const FONCTIONS = ["lancer", "stress", "sensibilite", "evaluer_exigence", "exemple_yadan", "primes"];
+const FONCTIONS = ["lancer", "stress", "sensibilite", "evaluer_exigence", "exemple_yadan", "primes", "journal", "inverse", "optimiser", "politiques"];
 self.onmessage = async (ev) => {
   const { id, fonction, parametres } = ev.data;
   await pret;

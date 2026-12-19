@@ -3,7 +3,9 @@
 Les chocs sont des hypothèses de stress, pas des prévisions. Chaque scénario est une
 trajectoire unique : le cours évolue linéairement de son niveau initial au niveau choqué
 pendant le premier exercice, puis reste stable jusqu'au paiement de l'IS. Les indicateurs
-portent sur le premier exercice (clôture et paiement de l'impôt qui suit).
+portent sur le premier exercice (clôture et paiement de l'impôt qui suit). Les valeurs de
+clôture incluent les flux de l'exercice (résultat hors bitcoin encaissé, options) : elles
+diffèrent donc de la situation d'ouverture (``situation_initiale``) même sans choc.
 """
 
 from dataclasses import replace
@@ -29,7 +31,7 @@ def trajectoire_choc(cours_initial: float, choc: float, n_mois: int) -> np.ndarr
     return chemin
 
 
-def _indicateurs(res: dict, k: int = 0) -> list:
+def _indicateurs(res: dict, k: int = 0, resultat_hors_btc: float = 0.0) -> list:
     """Indicateurs de l'exercice k, une entrée par trajectoire."""
     n = res["capitaux_propres"].shape[0]
     sortie = []
@@ -39,7 +41,9 @@ def _indicateurs(res: dict, k: int = 0) -> list:
             "cours_final": g("cours"),
             "quantite": g("quantite"),
             "valeur_btc": g("valeur_venale"),
+            "tresorerie_cloture": g("tresorerie"),
             "valeur_portefeuille": g("valeur_venale") + g("tresorerie"),
+            "resultat_hors_btc": resultat_hors_btc,
             "ecart_evaluation": g("valeur_venale") - g("cout"),
             "provision": g("provision"),
             "resultat_comptable": g("resultat_comptable_av_is"),
@@ -63,7 +67,7 @@ def scenarios_stress(p: Parametres, cours_initial: float, chocs: dict = None) ->
     noms = list(chocs)
     cours = np.vstack([trajectoire_choc(cours_initial, chocs[nom], m) for nom in noms])
     res = simuler(q, cours)
-    lignes = _indicateurs(res)
+    lignes = _indicateurs(res, 0, p.resultat_hors_btc)
     return {nom: dict(choc=chocs[nom], **ligne) for nom, ligne in zip(noms, lignes)}
 
 

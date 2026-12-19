@@ -77,6 +77,20 @@ scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 - IS : taux normal réglable, taux réduit PME en option, report des déficits (1 M€ + 50 %).
 - L'historique rééchantillonné hérite de la tendance passée du bitcoin.
 
+## Révision après revue externe (décembre 2026)
+
+| Point soulevé | Constat dans le moteur | Suite donnée |
+|---|---|---|
+| Minimum AMF avec 4 Md€ d'encours | Calcul juste ; l'exemple a 400 M€ d'encours : max(155 k€ ; 400 k€) = 400 k€ | Tests par régime (FIA, OPCVM, FIA + OPCVM, plafond de 10 M€) ; détail du calcul affiché |
+| Écart de 300 000 € entre modules | Les stress tests sont à la clôture 2027 et incluent le résultat hors bitcoin encaissé | Bilan d'ouverture unique (`situation_initiale`), colonne d'ouverture dans les stress, test de cohérence |
+| Perte latente d'ouverture | **Vraie erreur** : la perte latente déjà présente au 31/12/2026 était passée en charge en 2027, alors qu'elle est déjà provisionnée dans les capitaux propres | Provision d'ouverture reprise au départ (option pour une provision non encore constatée) |
+| 4742, 4752, provision | Déjà séparés | Journal par exercice avec trois contrôles (débit = crédit, 522 = valeur vénale, charges et produits = résultat bitcoin) |
+| RC professionnelle | Déjà calculée | Minimum de base et supplément affichés séparément ; tests |
+| Collar et 5e centile de marge | Effet réel : call vendu réglé en euros, gain du bitcoin latent au 4752 | Décomposition des pires trajectoires ; dénouement par livraison ; tests de payoff |
+| Motifs de cession | Primes, collatéral et règlement regroupés | Cinq motifs de vente forcée ; ventes volontaires et livraisons à part |
+| Stress inversé, optimisation, politiques | — | Nouveaux modules dans `analyses.py`, avec tests |
+| Lisibilité | — | Sections repliables, explications des chiffres contre-intuitifs, rapport exécutif d'une page |
+
 ## Déploiement
 
 Le workflow `Site` lance les tests, télécharge l'historique, assemble `site/` et le moteur, puis publie

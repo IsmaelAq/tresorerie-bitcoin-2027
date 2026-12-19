@@ -175,6 +175,6 @@ def test_interface_deterministe():
     from test_interface import PARAMS
     j = json.dumps(PARAMS)
     assert interface.lancer(j) == interface.lancer(j)
-    assert json.loads(interface.stress(j))["extreme"]["choc"] == -0.75
+    assert json.loads(interface.stress(j))["scenarios"]["extreme"]["choc"] == -0.75
     m = json.loads(interface.sensibilite(j))
     assert len(m["marge"]) == 6 and len(m["marge"][0]) == 7

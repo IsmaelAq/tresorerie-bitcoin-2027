@@ -1,0 +1,232 @@
+"""Tests ajoutés après la revue externe (décembre 2026)."""
+
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from tresorerie_btc import interface
+from tresorerie_btc.amf import exigence, fonds_propres_minimum
+from tresorerie_btc.analyses import (comparer_politiques, decomposition_couverture, journal_exercices,
+                                     optimiser_couverture, stress_inverse)
+from tresorerie_btc.options import Couverture
+from tresorerie_btc.simulation import Parametres, mois_necessaires, simuler, situation_initiale
+from tresorerie_btc.stress import matrice_sensibilite, scenarios_stress, trajectoire_choc
+
+# Exemple de l'interface : 40 BTC (25 à 60 000 €, 15 à 110 000 €), cours 42 844 €.
+EXEMPLE = dict(lots=[(25.0, 60_000.0), (15.0, 110_000.0)], tresorerie_eur=600_000.0, capitaux_propres=2_500_000.0,
+               frais_generaux=1_600_000.0, encours_geres=400_000_000.0, resultat_hors_btc=300_000.0)
+COURS = 42_844.0
+
+
+# ------------------------------------------------------------ point 1 : AMF ----
+
+@pytest.mark.parametrize("statut, article", [("FIA", "317-2"), ("OPCVM", "321-10"), ("FIA_OPCVM", "321-10")])
+def test_minimum_4_milliards(statut, article):
+    # 125 000 + 0,02 % × (4 Md€ − 250 M€) = 875 000 € > 1,6 M€ / 4 = 400 000 €
+    e = exigence(statut, 1_600_000, 4_000_000_000)
+    assert e["complement_encours"] == pytest.approx(875_000)
+    assert e["quart_frais_generaux"] == pytest.approx(400_000)
+    assert e["minimum"] == pytest.approx(875_000)
+    assert e["article_minimum"] == article
+
+
+def test_minimum_exemple_400_millions():
+    # 125 000 + 0,02 % × 150 M€ = 155 000 € < 400 000 € : le quart des frais généraux l'emporte.
+    assert fonds_propres_minimum(1_600_000, 400_000_000) == pytest.approx(400_000)
+
+
+def test_minimum_petite_sgp_et_plafond():
+    assert fonds_propres_minimum(200_000, 100_000_000) == pytest.approx(125_000)
+    assert fonds_propres_minimum(0, 100_000_000_000) == pytest.approx(10_000_000)      # plafond du 1°
+    assert fonds_propres_minimum(60_000_000, 100_000_000_000) == pytest.approx(15_000_000)  # le 2° n'est pas plafonné
+
+
+# ----------------------------------------------- point 4 : RC professionnelle ----
+
+def test_rc_pro_supplement_distinct_du_minimum():
+    sans = exigence("FIA", 1_600_000, 4_000_000_000, encours_fia=3_000_000_000, assurance_rc_pro=False)
+    avec = exigence("FIA", 1_600_000, 4_000_000_000, encours_fia=3_000_000_000, assurance_rc_pro=True)
+    assert sans["minimum_base"] == avec["minimum_base"] == pytest.approx(875_000)
+    assert sans["supplement_rc_pro"] == pytest.approx(300_000)          # 0,01 % de 3 Md€
+    assert sans["minimum"] == pytest.approx(1_175_000)
+    assert avec["supplement_rc_pro"] == 0
+    assert exigence("OPCVM", 1_600_000, 4e9, 3e9, False)["supplement_rc_pro"] == 0     # pas de FIA
+
+
+# ------------------------------------------- point 2 : données initiales ----
+
+def test_situation_initiale_identique_partout():
+    p = Parametres(**EXEMPLE)
+    init = situation_initiale(p, COURS)
+    assert init["valeur_btc"] == pytest.approx(40 * COURS)
+    assert init["valeur_portefeuille"] == pytest.approx(40 * COURS + 600_000)
+    m = matrice_sensibilite(p, COURS, [0.5], [0.0])
+    assert m["tresorerie_totale"] == pytest.approx(init["valeur_portefeuille"])
+    st = json.loads(interface.stress(json.dumps(dict(_params_json(), choc_personnalise=0.0,
+                                                     couverture={"strategie": "aucune"}))))
+    assert st["initial"]["valeur_portefeuille"] == pytest.approx(init["valeur_portefeuille"])
+    # Sans choc, l'écart entre ouverture et clôture vient du seul résultat hors bitcoin encaissé.
+    sans_choc = st["scenarios"]["personnalise"]
+    assert sans_choc["valeur_portefeuille"] - init["valeur_portefeuille"] == pytest.approx(300_000)
+
+
+def test_provision_ouverture_pas_comptee_deux_fois():
+    p = Parametres(**EXEMPLE)
+    init = situation_initiale(p, COURS)
+    assert init["provision"] == pytest.approx(3_150_000 - 40 * COURS)
+    cours = trajectoire_choc(COURS, 0.0, mois_necessaires(p))[None, :]
+    r = simuler(p, cours)
+    assert r["variation_provision"][0, 0] == pytest.approx(0.0)                  # cours inchangé : pas de dotation
+    assert r["resultat_btc"][0, 0] == pytest.approx(0.0)
+    ancien = simuler(replace(p, provision_ouverture=False), cours)               # provision pas encore constatée
+    assert ancien["variation_provision"][0, 0] == pytest.approx(init["provision"])
+
+
+# ------------------------------------------------- point 3 : journal ----
+
+@pytest.mark.parametrize("choc", [-0.6, 0.0, 0.8, 3.0])
+@pytest.mark.parametrize("strategie, reglement, compta", [
+    ("aucune", "especes", False), ("collar", "especes", False), ("collar", "livraison", False),
+    ("puts", "especes", True), ("calls", "especes", True)])
+def test_journal_equilibre_et_coherent(choc, strategie, reglement, compta):
+    p = Parametres(**EXEMPLE, couverture=Couverture(strategie, 0.5, 0.8, 1.3, 0.55, 0.02, 0.0025, 0.1),
+                   reglement_options=reglement, comptabilite_couverture=compta, tresorerie_minimum=50_000,
+                   vente_volontaire=0.1)
+    chemin = trajectoire_choc(COURS, choc, mois_necessaires(p))[None, :]
+    j = journal_exercices(p, chemin)
+    for ex in j["exercices"]:
+        c = ex["controles"]
+        assert c["equilibre"], c
+        assert c["solde_522_ok"], c
+        assert c["resultat_ok"], c
+        assert c["compte_4752"] * c["compte_4742"] == 0          # jamais les deux à la fois
+        assert c["provision"] >= 0
+
+
+# ------------------------------------------------- point 5 : options ----
+
+def test_payoffs_a_l_echeance():
+    s0 = np.array([100.0] * 5)
+    s1 = np.array([50.0, 80.0, 100.0, 130.0, 200.0])
+    puts = Couverture("puts", k_put=0.8).flux_echeance(s0, s1)
+    calls = Couverture("calls", k_call=1.3).flux_echeance(s0, s1)
+    collar = Couverture("collar", k_put=0.8, k_call=1.3).flux_echeance(s0, s1)
+    assert puts.tolist() == [30.0, 0.0, 0.0, 0.0, 0.0]
+    assert calls.tolist() == [0.0, 0.0, 0.0, 0.0, -70.0]
+    assert collar.tolist() == (puts + calls).tolist()
+    # bitcoin + collar : valeur bornée entre 80 et 130
+    assert (s1 + collar).tolist() == [80.0, 80.0, 100.0, 130.0, 130.0]
+
+
+def test_collar_especes_explique_par_la_hausse():
+    """Le collar réglé en euros fait payer la hausse au-dessus du call alors que le gain
+    latent du bitcoin reste au 4752 (hors résultat) : la marge baisse quand le cours monte."""
+    p = Parametres(**EXEMPLE, couverture=Couverture("collar", 0.5, 0.8, 1.3, 0.55, 0.02))
+    chemin = trajectoire_choc(COURS, 2.0, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    sans = simuler(replace(p, couverture=Couverture("aucune")), chemin)
+    assert r["flux_options"][0, 0] == pytest.approx(-20 * (3.0 - 1.3) * COURS)
+    assert r["compte_4752"][0, 0] > 0
+    assert r["marge_reglementaire"][0, 0] < sans["marge_reglementaire"][0, 0]
+    d = decomposition_couverture(r, 1.0)
+    assert d["pires"]["reglements_euros"] == pytest.approx(r["flux_options"][0, 0])
+
+
+def test_livraison_pas_une_vente_forcee():
+    p = Parametres(**EXEMPLE, couverture=Couverture("calls", 0.5, 0.8, 1.3, 0.55, 0.02),
+                   reglement_options="livraison")
+    chemin = trajectoire_choc(COURS, 2.0, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    assert r["btc_livres_total"][0] == pytest.approx(20.0)
+    assert r["ventes_reglement_options"][0] == 0
+    assert r["mois_vente_forcee"][0] == -1
+    assert r["livraisons_options"][0] == pytest.approx(20 * 1.3 * COURS * (1 - p.frais_cession))
+    # La livraison réalise la plus ou moins-value au prix d'exercice : la marge ne s'effondre plus.
+    especes = simuler(replace(p, reglement_options="especes"), chemin)
+    assert r["marge_reglementaire"][0, 0] > especes["marge_reglementaire"][0, 0]
+
+
+def test_motifs_de_vente_separes():
+    p = Parametres(**dict(EXEMPLE, tresorerie_eur=0.0), couverture=Couverture("collar", 0.5, 0.8, 1.3, 0.55, 0.02, 0.01, 0.2))
+    chemin = trajectoire_choc(COURS, 2.0, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    assert r["ventes_collateral"][0] > 0
+    assert r["ventes_reglement_options"][0] > 0
+    assert r["ventes_options"][0] == pytest.approx(r["ventes_primes_options"][0] + r["ventes_collateral"][0]
+                                                   + r["ventes_reglement_options"][0])
+
+
+# -------------------------------------------- point 7 : stress inversé ----
+
+def test_stress_inverse_sans_franchissement():
+    # Exemple : la perte latente d'ouverture est déjà provisionnée ; même -99 % laisse ~1 M€ de fonds propres.
+    inv = stress_inverse(Parametres(**EXEMPLE), COURS)
+    assert inv["seuils"]["minimum"]["baisse"] is None
+
+
+def test_stress_inverse_coherent_avec_les_stress():
+    p = Parametres(**dict(EXEMPLE, capitaux_propres=1_500_000.0))
+    inv = stress_inverse(p, COURS)
+    c = inv["seuils"]["minimum"]["baisse"]["choc"]
+    st = scenarios_stress(p, COURS, {"avant": c + 0.005, "apres": c - 0.005})
+    assert st["avant"]["marge_reglementaire"] >= 0
+    assert st["apres"]["marge_reglementaire"] < 0
+    assert inv["seuils"]["minimum"]["hausse"] is None                # sans option, la hausse ne fait rien perdre
+
+
+def test_stress_inverse_collar_franchit_en_hausse():
+    p = Parametres(**dict(EXEMPLE, capitaux_propres=1_500_000.0), couverture=Couverture("collar", 1.0, 0.8, 1.3, 0.55, 0.02))
+    inv = stress_inverse(p, COURS)
+    assert inv["seuils"]["minimum"]["hausse"] is not None
+
+
+# ------------------------------------------ points 8 et 9 : grilles ----
+
+def _trajectoires(n=400):
+    rng = np.random.default_rng(3)
+    r = rng.normal(0, 0.18, (n, 41))
+    return COURS * np.exp(np.concatenate([np.zeros((n, 1)), np.cumsum(r, axis=1)], axis=1))
+
+
+def test_optimisation_respecte_la_contrainte():
+    p = Parametres(**EXEMPLE)
+    o = optimiser_couverture(p, _trajectoires(), "proba_sous_minimum", 0.15)
+    if o["meilleure"]:
+        assert o["meilleure"]["proba_sous_minimum"] <= 0.15
+        assert all(l["cout_economique"] >= o["meilleure"]["cout_economique"] for l in o["admissibles"])
+    d = optimiser_couverture(p, _trajectoires(), "proba_sous_minimum", 1.0, critere_cout="decaisse")
+    assert d["meilleure"]["cout_annuel"] == min(l["cout_annuel"] for l in d["admissibles"])
+    risques = [l["proba_sous_minimum"] for l in o["frontiere"]]
+    assert risques == sorted(risques, reverse=True)
+
+
+def test_politiques_memes_trajectoires():
+    p = Parametres(**EXEMPLE)
+    pol = comparer_politiques(p, _trajectoires())
+    noms = [l["nom"] for l in pol["politiques"]]
+    assert noms[0] == "actuelle" and "0 %" in noms
+    zero = pol["politiques"][noms.index("0 %")]
+    # 0 % de bitcoin : seul le paiement de l'IS fait baisser la valeur totale en cours d'année.
+    assert zero["proba_vente_forcee"] == 0 and zero["drawdown_p95"] < 0.05
+    risques = [l["drawdown_p95"] for l in pol["politiques"][1:]]
+    assert risques == sorted(risques)
+
+
+def _params_json():
+    return {"lots": [[25, 60_000], [15, 110_000]], "tresorerie_eur": 600_000, "capitaux_propres": 2_500_000,
+            "frais_generaux": 1_600_000, "encours_geres": 400_000_000, "resultat_hors_btc": 300_000,
+            "cours_depart": COURS, "scenario": {"modele": "sauts", "n_trajectoires": 300, "graine": 1},
+            "couverture": {"strategie": "collar", "part": 0.5}}
+
+
+def test_points_d_entree_json():
+    d = json.dumps(_params_json())
+    assert json.loads(interface.journal(d))["exercices"][0]["controles"]["equilibre"]
+    assert "seuils" in json.loads(interface.inverse(d))
+    assert json.loads(interface.optimiser(d))["n_candidats"] == 61
+    assert len(json.loads(interface.politiques(d))["politiques"]) == 8
+    out = json.loads(interface.lancer(d))
+    assert "decomposition" in out["protections"]["collar"]
+    assert out["situation_initiale"]["quantite"] == 40

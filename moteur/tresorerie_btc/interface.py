@@ -9,11 +9,13 @@ import json
 import numpy as np
 
 from .amf import exigence
+from .analyses import (comparer_politiques, decomposition_couverture, journal_exercices,
+                       optimiser_couverture, stress_inverse)
 from .comptes import Registre
 from .options import STRATEGIES, Couverture
 from .scenarios import modele_sauts, reechantillonnage, rendements_log, trajectoires
-from .simulation import Parametres, mois_necessaires, simuler, synthese
-from .stress import SCENARIOS, matrice_sensibilite, scenarios_stress
+from .simulation import Parametres, mois_necessaires, simuler, situation_initiale, synthese
+from .stress import SCENARIOS, matrice_sensibilite, scenarios_stress, trajectoire_choc
 
 _historique = None
 PCT = (5, 25, 50, 75, 95)
@@ -67,6 +69,8 @@ def _parametres(d: dict, **remplacements) -> Parametres:
         mois_paiement_is=int(d.get("mois_paiement_is", 5)),
         n_exercices=int(d.get("n_exercices", 3)),
         comptabilite_couverture=bool(cv.get("comptabilite_couverture", False)),
+        reglement_options=cv.get("reglement", "especes"),
+        provision_ouverture=bool(d.get("provision_ouverture", True)),
         couverture=_couverture(cv),
     )
     valeurs.update(remplacements)
@@ -163,11 +167,15 @@ def lancer(params_json: str) -> str:
             "hausse_abandonnee_mediane": float(np.median(r["hausse_abandonnee"].sum(axis=1))),
             "drawdown_tresorerie_p95": sl["drawdown_tresorerie_quantiles"][1],
             "prime_relative": float(couverture.prime_nette_relative()),
+            "proba_vente_reglement_options": sl["proba_vente_reglement_options"],
+            "proba_livraison_options": sl["proba_livraison_options"],
+            "decomposition": decomposition_couverture(r),
         }
 
     tm = res["tresorerie_mensuelle"][:, : 12 * E + 1]
     return json.dumps({
         "synthese": s,
+        "situation_initiale": situation_initiale(p, float(d["cours_depart"])),
         "eventail_cours": _quantiles(cours[:, : 12 * E + 1]),
         "tresorerie_mensuelle": _quantiles(tm),
         "fonds_propres": _quantiles(cp),
@@ -178,6 +186,12 @@ def lancer(params_json: str) -> str:
             if (res["ventes_impot"] > 0).any() else 0.0,
             "options_median_si": float(np.median(res["ventes_options"][res["ventes_options"] > 0]))
             if (res["ventes_options"] > 0).any() else 0.0,
+            "proba_primes_options": s["proba_vente_primes_options"],
+            "proba_collateral": s["proba_vente_collateral"],
+            "proba_reglement_options": s["proba_vente_reglement_options"],
+            "proba_livraison_options": s["proba_livraison_options"],
+            "livraisons_median_si": float(np.median(res["livraisons_options"][res["livraisons_options"] > 0]))
+            if (res["livraisons_options"] > 0).any() else 0.0,
             "exploitation_median_si": float(np.median(res["ventes_exploitation"][res["ventes_exploitation"] > 0]))
             if (res["ventes_exploitation"] > 0).any() else 0.0,
             "volontaires_median": float(np.median(res["ventes_volontaires"])),
@@ -194,7 +208,8 @@ def stress(params_json: str) -> str:
     perso = d.get("choc_personnalise")
     if perso not in (None, ""):
         chocs["personnalise"] = float(perso)
-    return json.dumps(scenarios_stress(p, float(d["cours_depart"]), chocs))
+    return json.dumps({"initial": situation_initiale(p, float(d["cours_depart"])),
+                       "scenarios": scenarios_stress(p, float(d["cours_depart"]), chocs)})
 
 
 def sensibilite(params_json: str) -> str:
@@ -226,3 +241,38 @@ def primes(params_json: str) -> str:
     d = json.loads(params_json)
     c = _couverture(d.get("couverture", {}), d.get("couverture", {}).get("strategie_affichee"))
     return json.dumps({"prime": c.prime_nette_relative(), "frais": c.frais_relatifs()})
+
+
+def journal(params_json: str) -> str:
+    """Écritures par exercice sur une trajectoire de stress (choc sur le premier exercice)."""
+    d = json.loads(params_json)
+    p = _parametres(d)
+    choc = float(d.get("choc_journal", d.get("choc_personnalise", -0.5)))
+    chemin = trajectoire_choc(float(d["cours_depart"]), choc, mois_necessaires(p))
+    sortie = journal_exercices(p, chemin[None, :], 0)
+    sortie["choc"] = choc
+    return json.dumps(sortie)
+
+
+def inverse(params_json: str) -> str:
+    d = json.loads(params_json)
+    return json.dumps(stress_inverse(_parametres(d), float(d["cours_depart"])))
+
+
+def _cours_reduits(d: dict, p: Parametres, n_max: int = 2000) -> np.ndarray:
+    d = dict(d, scenario=dict(d["scenario"], n_trajectoires=min(int(d["scenario"].get("n_trajectoires", 5000)), n_max)))
+    return _cours(d, p)
+
+
+def optimiser(params_json: str) -> str:
+    d = json.loads(params_json)
+    p = _parametres(d)
+    o = d.get("optimisation", {})
+    return json.dumps(optimiser_couverture(p, _cours_reduits(d, p), o.get("contrainte", "proba_sous_minimum"),
+                                           float(o.get("limite", 0.10)), critere_cout=o.get("cout", "economique")))
+
+
+def politiques(params_json: str) -> str:
+    d = json.loads(params_json)
+    p = _parametres(d)
+    return json.dumps(comparer_politiques(p, _cours(d, p)))

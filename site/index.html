@@ -7,7 +7,7 @@
 <meta name="description" content="Bitcoin Treasury Risk Simulator : conséquences comptables (ANC 2026-01), fiscales, réglementaires (RG AMF) et de liquidité d'une trésorerie en bitcoin. Calcul en Python dans le navigateur.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=5">
+<link rel="stylesheet" href="css/app.css?v=6">
 </head>
 <body>
 <div class="coque">
@@ -19,6 +19,7 @@
       <a href="#resultats" data-vue="resultats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span data-t="nav.resultats">Résultats</span></a>
       <a href="#stress" data-vue="stress"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5l6 7 4-4 8 10"/><path d="M21 13v5h-5"/></svg><span data-t="nav.stress">Stress tests</span></a>
       <a href="#couverture" data-vue="couverture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span data-t="nav.couverture">Couverture</span></a>
+      <a href="#politiques" data-vue="politiques"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 4"/></svg><span data-t="nav.politiques">Politiques de trésorerie</span></a>
       <a href="#methodologie" data-vue="methodologie"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6"/></svg><span data-t="nav.methodologie">Méthodologie</span></a>
       <a href="#reglages" data-vue="reglages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span data-t="nav.reglages">Réglages</span></a>
     </nav>
@@ -46,6 +47,7 @@
       <section class="vue" id="vue-resultats" hidden></section>
       <section class="vue" id="vue-stress" hidden></section>
       <section class="vue" id="vue-couverture" hidden></section>
+      <section class="vue" id="vue-politiques" hidden></section>
       <section class="vue" id="vue-methodologie" hidden></section>
       <section class="vue" id="vue-reglages" hidden></section>
     </main>
@@ -56,9 +58,9 @@
 <dialog id="dialogue" aria-labelledby="dialogue-titre"><div class="contenu-dialogue" id="dialogue-contenu"></div></dialog>
 <article id="rapport"></article>
 
-<script src="js/i18n.js?v=5"></script>
-<script src="js/methodologie.js?v=5"></script>
-<script src="js/graphiques.js?v=5"></script>
-<script src="js/app.js?v=5"></script>
+<script src="js/i18n.js?v=6"></script>
+<script src="js/methodologie.js?v=6"></script>
+<script src="js/graphiques.js?v=6"></script>
+<script src="js/app.js?v=6"></script>
 </body>
 </html>

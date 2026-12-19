@@ -171,6 +171,15 @@ dialog::backdrop { background: rgba(20, 35, 60, .5); }
 dialog .contenu-dialogue { padding: 24px; display: flex; flex-direction: column; gap: 16px; }
 
 /* Rapport imprimé */
+details.repli { margin-bottom: 16px; }
+details.repli > summary { cursor: pointer; font-weight: 600; color: var(--turquoise-fonce); min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
+details.repli[open] > summary { margin-bottom: 10px; }
+details.repli .tableau + .tableau, details.repli .tableau table + table { margin-top: 12px; }
+.explications ul { margin: 0; padding-left: 18px; }
+.explications li { margin: 0 0 6px; line-height: 1.5; }
+th.ouverture, td.ouverture { background: #F3F6FA; border-right: 2px solid var(--trait-2); }
+.ok { color: var(--turquoise-fonce); font-weight: 700; }
+dt.detail, dd.detail { font-size: 12px; color: var(--gris); }
 #rapport { display: none; }
 @media print {
   @page { size: A4; margin: 16mm 14mm; }
@@ -185,6 +194,19 @@ dialog .contenu-dialogue { padding: 24px; display: flex; flex-direction: column;
   #rapport .graphe-rapport { break-inside: avoid; margin: 6px 0; }
   #rapport .graphe-rapport svg { width: 100%; max-height: 80mm; }
   #rapport p, #rapport li { font-size: 9.5pt; }
+  #rapport.court { font-size: 9pt; }
+  #rapport.court h1 { font-size: 16pt; margin: 0 0 2px; }
+  #rapport.court h2 { font-size: 10.5pt; margin: 8px 0 4px; padding-bottom: 2px; }
+  #rapport.court p { font-size: 8.8pt; margin: 0 0 4px; line-height: 1.35; }
+  #rapport.court .meta { color: #555; font-size: 8pt; }
+  #rapport.court .kpis-court { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0; }
+  #rapport.court .kpi-court { border: 1px solid #ccc; border-top: 3px solid var(--turquoise); padding: 5px 7px; }
+  #rapport.court .kpi-court span { display: block; font-size: 7.5pt; color: #555; }
+  #rapport.court .kpi-court b { font-size: 14pt; }
+  #rapport.court .deux { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #rapport.court table { font-size: 8pt; }
+  #rapport.court .graphe-rapport svg { max-height: 55mm; }
+  #rapport.court .avert { font-size: 7.5pt; color: #555; margin-top: 8px; }
 }
 
 @media (max-width: 900px) {
