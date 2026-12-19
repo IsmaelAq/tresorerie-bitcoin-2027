@@ -71,6 +71,11 @@ def _parametres(d: dict, **remplacements) -> Parametres:
         comptabilite_couverture=bool(cv.get("comptabilite_couverture", False)),
         reglement_options=cv.get("reglement", "especes"),
         provision_ouverture=bool(d.get("provision_ouverture", True)),
+        base_fiscale_b_ouverture=d.get("base_fiscale_b_ouverture", "valeur_venale"),
+        efficacite_couverture=float(cv.get("efficacite", 1.0)),
+        conversion_tresorerie=float(d.get("conversion_tresorerie", 1.0)),
+        profil_flux=d.get("profil_flux", "mensuel"),
+        autres_actifs_eligibles=float(d.get("autres_actifs_eligibles", 0.0)),
         couverture=_couverture(cv),
     )
     valeurs.update(remplacements)
@@ -175,6 +180,7 @@ def lancer(params_json: str) -> str:
     tm = res["tresorerie_mensuelle"][:, : 12 * E + 1]
     return json.dumps({
         "synthese": s,
+        "couverture_theorique": bool(p.comptabilite_couverture),
         "situation_initiale": situation_initiale(p, float(d["cours_depart"])),
         "eventail_cours": _quantiles(cours[:, : 12 * E + 1]),
         "tresorerie_mensuelle": _quantiles(tm),

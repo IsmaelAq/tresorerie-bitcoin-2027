@@ -70,8 +70,27 @@ class Parametres:
     comptabilite_couverture: bool = False
     reglement_options: str = "especes"             # "especes" : dénouement en euros ; "livraison" : bitcoin livré
     provision_ouverture: bool = True               # perte latente d'ouverture déjà provisionnée dans les capitaux propres
+    # Lecture B : base fiscale d'ouverture du bitcoin. "valeur_venale" : seules les variations à partir du
+    # 31/12 de départ sont imposées ; "cout" : la variation antérieure (coût → valeur vénale) est prise en 2027.
+    base_fiscale_b_ouverture: str = "valeur_venale"
+    # Comptabilité de couverture : part du résultat des options désignée et efficace (différée) ;
+    # le reste va directement en résultat. Hypothèse à démontrer (documentation, tests d'efficacité).
+    efficacite_couverture: float = 1.0
+    # Flux de trésorerie : part du résultat hors bitcoin encaissée dans l'exercice, et calendrier.
+    conversion_tresorerie: float = 1.0
+    profil_flux: str = "mensuel"                  # "mensuel", "trimestriel" ou "annuel" (fin d'exercice)
+    # Autres actifs éligibles au placement des fonds propres (OPC monétaires, dépôts à terme…), hors trésorerie.
+    autres_actifs_eligibles: float = 0.0
 
     def __post_init__(self):
+        if self.base_fiscale_b_ouverture not in ("valeur_venale", "cout"):
+            raise ValueError("base fiscale B d'ouverture : 'valeur_venale' ou 'cout'")
+        if not 0.0 <= self.efficacite_couverture <= 1.0 or not 0.0 <= self.conversion_tresorerie <= 1.0:
+            raise ValueError("efficacité et conversion entre 0 et 1")
+        if self.profil_flux not in ("mensuel", "trimestriel", "annuel"):
+            raise ValueError("profil de flux : 'mensuel', 'trimestriel' ou 'annuel'")
+        if self.autres_actifs_eligibles < 0:
+            raise ValueError("autres actifs éligibles positifs")
         if self.reglement_options not in ("especes", "livraison"):
             raise ValueError("règlement des options : 'especes' ou 'livraison'")
         if self.methode not in ("CUMP", "FIFO"):
@@ -152,12 +171,14 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
     provision = (np.maximum(cout_total() - quantite() * cours[:, 0], 0.0) if p.provision_ouverture
                  else np.zeros(n))
     provision_initiale = provision.copy()
-    base_fiscale_b = cout_total()
+    base_fiscale_b = (quantite() * cours[:, 0] if p.base_fiscale_b_ouverture == "valeur_venale"
+                      else cout_total())
     realise = np.zeros(n)
     produits_cession = np.zeros(n)
     frais = np.zeros(n)
     is_a_payer = np.zeros(n)
-    couverture_differee = np.zeros(n)
+    differe_put = np.zeros(n)        # résultat différé de la jambe put (couvre la baisse)
+    differe_call = np.zeros(n)       # résultat différé de la jambe call d'un collar (limite la hausse)
     liberation = np.zeros(n)
     mois_vente_forcee = np.full(n, -1)
     defaut_tresorerie = np.zeros(n, dtype=bool)
@@ -194,8 +215,9 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
         realise[:] += produit - cout
         frais[:] += f
         fraction = np.where(q_dispo > 0, q_vente / np.where(q_dispo > 0, q_dispo, 1.0), 0.0)
-        liberation[:] += couverture_differee * fraction
-        couverture_differee[:] -= couverture_differee * fraction
+        liberation[:] += (differe_put + differe_call) * fraction
+        differe_put[:] -= differe_put * fraction
+        differe_call[:] -= differe_call * fraction
         return produit - f
 
     def vendre_si_besoin(t, motif):
@@ -235,11 +257,24 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             "btc_livres", "provision_ouverture", "options_en_resultat", "couverture_liberee")
     sorties = {k: np.zeros((n, E)) for k in cles}
 
+    def flux_exploitation(t):
+        """Part encaissée du résultat hors bitcoin au mois t, selon le profil."""
+        encaisse = p.conversion_tresorerie * p.resultat_hors_btc
+        if p.profil_flux == "mensuel":
+            return encaisse / 12.0
+        if p.profil_flux == "trimestriel":
+            return encaisse / 4.0 if t % 3 == 0 else 0.0
+        return encaisse if t % 12 == 0 else 0.0
+
+    prime_put_rel, prime_call_rel = cv.prime_put_relative(), cv.prime_call_relative()
+    frais_jambe = cv.frais_transaction
+    call_couvrant = cv.call_designable()
+
     tresorerie_mensuelle[:, 0] = tresorerie
     ouvrir_couverture(0)
     exercice_paye = 0
     for t in range(1, T + 1):
-        tresorerie = tresorerie + p.resultat_hors_btc / 12.0
+        tresorerie = tresorerie + flux_exploitation(t)
         vendre_si_besoin(t, "exploitation")
         if t % 12 == 0 and t // 12 <= E:
             k = t // 12 - 1
@@ -270,7 +305,10 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
                 # Le résultat de l'option est alors inclus dans le résultat de cession (prix d'exercice).
                 flux_compta = np.zeros(n)
                 resultat_options = -q_couverts * (prime_rel + frais_rel) * cours_ouverture
+                flux_put = flux_call = np.zeros(n)
             else:
+                fp, fc = cv.flux_jambes(cours_ouverture, s)
+                flux_put, flux_call = q_couverts * fp, q_couverts * fc
                 flux_compta = flux
                 tresorerie = tresorerie + flux
             tresorerie = tresorerie + collateral
@@ -280,9 +318,19 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             sorties["hausse_abandonnee"][:, k] = (q_couverts * np.maximum(s - cv.k_call * cours_ouverture, 0.0)
                                                   if cv.call else 0.0)
             collateral = np.zeros(n)
-            if p.comptabilite_couverture:
-                couverture_differee += resultat_options
-                options_compta = liberation.copy()
+            if p.comptabilite_couverture and cv.put:
+                # Résultat par jambe (prime, frais et règlement) ; seule la part efficace est différée.
+                notion = q_couverts * cours_ouverture
+                res_put = flux_put - (prime_put_rel + frais_jambe) * notion
+                res_call = (flux_call + (prime_call_rel - frais_jambe) * notion) if cv.call else np.zeros(n)
+                e = p.efficacite_couverture
+                differe_put += e * res_put
+                if call_couvrant:
+                    differe_call += e * res_call
+                    non_differe = (1 - e) * (res_put + res_call)
+                else:
+                    non_differe = (1 - e) * res_put + res_call
+                options_compta = non_differe + liberation
             else:
                 options_compta = resultat_options + liberation
             sorties["options_en_resultat"][:, k] = options_compta
@@ -290,7 +338,17 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             vv = quantite() * s
             cout = cout_total()
             ecart = vv - cout
-            nouvelle_provision = np.maximum(cout - vv - couverture_differee, 0.0)
+            # Provision (art. 619-12, renvoi à l'art. 420-6) : seuls les gains différés de la jambe put
+            # réduisent la perte latente, dans la limite de la part couverte ; les pertes différées
+            # (prime du put, call du collar) ne sont couvertes que par le gain latent de la part couverte,
+            # le surplus est provisionné.
+            h = cv.part if cv.strategie != "aucune" else 0.0
+            perte_latente, gain_latent = np.maximum(cout - vv, 0.0), np.maximum(vv - cout, 0.0)
+            gains_put = np.maximum(differe_put, 0.0)
+            pertes_differees = np.maximum(-differe_put, 0.0) + np.maximum(-differe_call, 0.0)
+            couverture_differee = differe_put + differe_call
+            nouvelle_provision = (np.maximum(perte_latente - np.minimum(gains_put, h * perte_latente), 0.0)
+                                  + np.maximum(pertes_differees - h * gain_latent, 0.0))
             dprov = nouvelle_provision - provision
             resultat_btc = realise + options_compta - dprov - frais
             resultat_av_is = p.resultat_hors_btc + resultat_btc
@@ -335,7 +393,8 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             sorties["tresorerie_libre"][:, k] = tresorerie
             sorties["collateral"][:, k] = collateral
             sorties["mois_couverts"][:, k] = tresorerie / max(p.frais_generaux / 12.0, 1e-9)
-            sorties["sous_seuil_liquide"][:, k] = tresorerie < np.minimum(fpr, seuil_liquide)
+            # Couverture estimée du seuil de 130 % par la trésorerie et les autres actifs éligibles saisis.
+            sorties["sous_seuil_liquide"][:, k] = tresorerie + p.autres_actifs_eligibles < np.minimum(fpr, seuil_liquide)
         if t > 12 and (t - p.mois_paiement_is) % 12 == 0 and exercice_paye < E:
             tresorerie = tresorerie - is_a_payer
             sorties["impot_decaisse"][:, exercice_paye] = is_a_payer

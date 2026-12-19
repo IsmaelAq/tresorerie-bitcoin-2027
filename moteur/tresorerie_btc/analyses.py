@@ -101,21 +101,20 @@ def journal_exercices(p: Parametres, cours: np.ndarray, i: int = 0) -> dict:
                 ecrire(cp, lp + " : solde à l'échéance", credit=prime)
             elif prime < 0:
                 ecrire(cp, lp + " : solde à l'échéance", debit=-prime)
-            if p.comptabilite_couverture:
-                cd, ld = COMPTES_OPTIONS["differe"]
-                if resultat_brut > 0:
-                    ecrire(cd, ld, credit=resultat_brut)
-                else:
-                    ecrire(cd, ld, debit=-resultat_brut)
-                frais_differes = frais_opt
-                ecrire(cd, ld + " : frais", debit=frais_differes)
-                ecrire("791", "Transfert des frais d'options au compte de couverture", credit=frais_differes)
-            else:
-                cg, lg = COMPTES_OPTIONS["gain"] if resultat_brut > 0 else COMPTES_OPTIONS["perte"]
-                if resultat_brut > 0:
-                    ecrire(cg, lg, credit=resultat_brut)
-                else:
-                    ecrire(cg, lg, debit=-resultat_brut)
+            # Part du résultat de l'exercice en compte de résultat (hors frais déjà en 627) et part différée,
+            # telles que le moteur les a réparties (art. 628-11 ; seule la part désignée et efficace est différée).
+            en_resultat = g("options_en_resultat") - g("couverture_liberee") + frais_opt
+            differe = resultat_brut - en_resultat
+            cg, lg = COMPTES_OPTIONS["gain"] if en_resultat > 0 else COMPTES_OPTIONS["perte"]
+            if en_resultat > 0:
+                ecrire(cg, lg, credit=en_resultat)
+            elif en_resultat < 0:
+                ecrire(cg, lg, debit=-en_resultat)
+            cd, ld = COMPTES_OPTIONS["differe"]
+            if differe > 0.005:
+                ecrire(cd, ld, credit=differe)
+            elif differe < -0.005:
+                ecrire(cd, ld, debit=-differe)
         liberee = g("couverture_liberee")
         if liberee:
             cd, ld = COMPTES_OPTIONS["differe"]

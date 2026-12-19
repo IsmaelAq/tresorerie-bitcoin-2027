@@ -142,19 +142,24 @@ def test_calls_vendus_sans_comptabilite_de_couverture_asymetrie():
     c = chemin(85_000, 170_000, 170_000, 170_000, p=sans)
     r0, r1 = simuler(sans, c), simuler(avec, c)
     perte_call = 40 * (170_000 - 1.3 * 85_000)
-    # sans comptabilité de couverture : la perte sur le call sort en résultat,
-    # le gain du bitcoin couvert reste au 4752
+    # la perte sur le call sort en résultat, le gain du bitcoin couvert reste au 4752
     assert r0["resultat_btc"][0, 0] == pytest.approx(r0["resultat_options"][0, 0])
     assert r0["resultat_options"][0, 0] < -perte_call + 40 * 85_000 * 0.2
-    # avec : résultat bitcoin nul, résultat de couverture en attente au bilan
-    assert r1["resultat_btc"][0, 0] == pytest.approx(0)
-    assert r1["couverture_differee"][0, 0] == pytest.approx(r0["resultat_options"][0, 0])
-    assert r1["capitaux_propres"][0, 0] > r0["capitaux_propres"][0, 0]
+    # Des calls vendus seuls ne couvrent pas le risque de baisse : pas de report en comptabilité de
+    # couverture, même si l'option est cochée (règle documentée du simulateur).
+    assert r1["resultat_btc"][0, 0] == pytest.approx(r0["resultat_btc"][0, 0])
+    assert r1["couverture_differee"][0, 0] == 0
 
 
 def test_put_avec_comptabilite_de_couverture_reduit_la_provision():
     cv = Couverture("collar", part=1.0, k_put=0.8, k_call=1.3)
     p = Parametres(couverture=cv, comptabilite_couverture=True)
     res = simuler(p, chemin(85_000, 30_000, 30_000, 30_000, p=p))
-    gain = res["resultat_options"][0, 0]
-    assert res["provision"][0, 0] == pytest.approx(40 * 55_000 - gain)
+    # Seule la jambe put (règlement moins sa prime) réduit la provision ; la prime du call encaissée
+    # ne la réduit pas.
+    notionnel = 40 * 85_000
+    gain_put = 40 * (0.8 * 85_000 - 30_000) - cv.prime_put_relative() * notionnel
+    assert res["provision"][0, 0] == pytest.approx(40 * 55_000 - gain_put)
+    assert res["provision"][0, 0] > 40 * 55_000 - res["resultat_options"][0, 0]
+
+

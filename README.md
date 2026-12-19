@@ -91,6 +91,34 @@ scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 | Stress inversé, optimisation, politiques | — | Nouveaux modules dans `analyses.py`, avec tests |
 | Lisibilité | — | Sections repliables, explications des chiffres contre-intuitifs, rapport exécutif d'une page |
 
+## Dernière passe d'audit
+
+| Point | Constat | Correction |
+|---|---|---|
+| Lecture B, base d'ouverture | La base partait du coût historique : 2027 déduisait toute la moins-value antérieure (IS B anormalement bas) | Base = valeur vénale au 31/12/2026 par défaut ; option « coût historique » pour un rattrapage ; test à cours constant |
+| Couverture et provision | Tout le résultat différé des options réduisait la provision, calls compris | Résultat suivi par jambe ; seul le gain du put réduit la provision, plafonné à la part couverte ; pertes différées admises à hauteur du gain latent couvert ; call vendu seul non désignable ; efficacité saisie ; affichage « simulation théorique » |
+| Seuil de 130 % | Présenté comme un contrôle de l'art. 317-3 / 321-11 | Renommé en estimation ; autres actifs éligibles saisissables |
+| Frais généraux | Présentés comme réglementaires | Montant saisi, supposé calculé selon l'art. 13 du règl. (UE) 2019/2033 |
+| Flux de trésorerie | Résultat hors bitcoin = trésorerie, par douzièmes | Taux d'encaissement et calendrier (mensuel, trimestriel, annuel) ; scénario krach -70 % puis reprise à -35 % |
+
+### Hypothèses non validées
+
+- Lecture fiscale B (imposition annuelle de la valeur vénale) et sa convention de transition : aucune doctrine officielle.
+- Déductibilité fiscale de la provision pour risque (réglable).
+- Comptabilité de couverture : désignation, proportion couverte, efficacité, éligibilité des options vendues.
+- Primes d'options Black-Scholes (volatilité implicite saisie), frais forfaitaires, dénouement d'un an.
+- Comptes 1518 / 6865 / 7865 et 4786 / 4787 / 668 / 768 : choix du simulateur.
+- Paramètres de marché (rééchantillonnage historique, modèle à sauts) et scénarios de stress.
+
+### Limites restantes
+
+- Fonds propres réglementaires = capitaux propres − déductions saisies (pas de calcul complet selon le règlement (UE) 575/2013).
+- Frais généraux réglementaires et éligibilité des placements non vérifiés.
+- Contrôles aux seules clôtures annuelles ; acomptes d'IS ignorés ; pas de dividende.
+- Pas de risque de contrepartie, d'appel de marge en cours d'année, ni de liquidité du marché du bitcoin (ventes au cours, sans impact de prix).
+- Résultat hors bitcoin constant d'une année à l'autre ; pas de corrélation avec le marché du bitcoin.
+- Optimisation sur une grille (61 combinaisons, au plus 2 000 trajectoires) : outil d'exploration.
+
 ## Déploiement
 
 Le workflow `Site` lance les tests, télécharge l'historique, assemble `site/` et le moteur, puis publie

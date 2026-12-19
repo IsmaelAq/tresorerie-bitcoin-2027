@@ -20,10 +20,21 @@ SCENARIOS = {
     "severe": -0.60,
     "extreme": -0.75,
     "haussier": 1.00,
+    # Chute brutale puis reprise partielle : -70 % en 3 mois, puis remontée à -35 % à la clôture.
+    "krach_reprise": ((3, -0.70), (12, -0.35)),
 }
 
 
-def trajectoire_choc(cours_initial: float, choc: float, n_mois: int) -> np.ndarray:
+def trajectoire_choc(cours_initial: float, choc, n_mois: int) -> np.ndarray:
+    """``choc`` : variation sur 12 mois (trajectoire linéaire), ou suite de points (mois, variation)
+    reliés linéairement depuis (0, 0), cours stable après le dernier point."""
+    if isinstance(choc, (tuple, list)):
+        points = [(0, 0.0)] + [(int(m), float(c)) for m, c in choc]
+        if any(c <= -1 for _, c in points) or any(b[0] <= a[0] for a, b in zip(points, points[1:])):
+            raise ValueError("points de trajectoire invalides")
+        t = np.arange(n_mois + 1)
+        mois, variations = zip(*points)
+        return cours_initial * (1.0 + np.interp(t, mois, variations))
     if choc <= -1:
         raise ValueError("choc supérieur à -100 %")
     t = np.arange(n_mois + 1)
@@ -68,7 +79,14 @@ def scenarios_stress(p: Parametres, cours_initial: float, chocs: dict = None) ->
     cours = np.vstack([trajectoire_choc(cours_initial, chocs[nom], m) for nom in noms])
     res = simuler(q, cours)
     lignes = _indicateurs(res, 0, p.resultat_hors_btc)
-    return {nom: dict(choc=chocs[nom], **ligne) for nom, ligne in zip(noms, lignes)}
+    sortie = {}
+    for nom, ligne in zip(noms, lignes):
+        c = chocs[nom]
+        if isinstance(c, (tuple, list)):
+            ligne = dict(ligne, creux=float(min(v for _, v in c)), chemin=[[int(m), float(v)] for m, v in c])
+            c = float(c[-1][1])
+        sortie[nom] = dict(choc=c, **ligne)
+    return sortie
 
 
 def matrice_sensibilite(p: Parametres, cours_initial: float, allocations, chocs) -> dict:

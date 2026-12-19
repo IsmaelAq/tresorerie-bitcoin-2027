@@ -84,6 +84,28 @@ class Couverture:
     def collateral_relatif(self) -> float:
         return self.collateral if self.call else 0.0
 
+    def prime_put_relative(self) -> float:
+        return prime_relative("put", self.k_put, self.volatilite, self.taux) if self.put else 0.0
+
+    def prime_call_relative(self) -> float:
+        return prime_relative("call", self.k_call, self.volatilite, self.taux) if self.call else 0.0
+
+    def flux_jambes(self, cours_ouverture, cours_echeance):
+        """Flux par bitcoin couvert à l'échéance, jambe put (≥ 0) et jambe call (≤ 0)."""
+        import numpy as np
+
+        s0 = np.asarray(cours_ouverture, dtype=float)
+        s1 = np.asarray(cours_echeance, dtype=float)
+        put = np.maximum(self.k_put * s0 - s1, 0.0) if self.put else np.zeros_like(s1)
+        call = -np.maximum(s1 - self.k_call * s0, 0.0) if self.call else np.zeros_like(s1)
+        return put, call
+
+    def call_designable(self) -> bool:
+        """Hypothèse du simulateur : un call vendu ne couvre pas le risque de baisse. Il n'entre dans la
+        relation de couverture qu'au sein d'un collar qui n'encaisse pas de prime nette (pas une vente
+        d'option nette). Sinon son résultat va directement en compte de résultat."""
+        return self.strategie == "collar" and self.prime_nette_relative() >= 0.0
+
     def flux_echeance(self, cours_ouverture, cours_echeance):
         """Flux par bitcoin couvert à l'échéance (vectorisé)."""
         import numpy as np

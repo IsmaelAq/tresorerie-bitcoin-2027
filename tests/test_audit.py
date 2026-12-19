@@ -230,3 +230,69 @@ def test_points_d_entree_json():
     out = json.loads(interface.lancer(d))
     assert "decomposition" in out["protections"]["collar"]
     assert out["situation_initiale"]["quantite"] == 40
+
+
+# ------------------------------------------------- dernière passe d'audit ----
+
+def test_lecture_b_base_ouverture_valeur_venale():
+    p = Parametres(**EXEMPLE, lecture_fiscale="B")
+    chemin = trajectoire_choc(COURS, 0.0, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    # Cours inchangé : variation imposable du bitcoin nulle, seul le résultat hors bitcoin est imposé.
+    assert r["resultat_fiscal"][0, 0] == pytest.approx(300_000)
+    transition = simuler(replace(p, base_fiscale_b_ouverture="cout"), chemin)
+    assert transition["resultat_fiscal"][0, 0] == pytest.approx(300_000 + 40 * COURS - 3_150_000)
+
+
+def test_couverture_seule_la_jambe_put_reduit_la_provision():
+    cv = Couverture("puts", 0.5, 0.8, 1.3, 0.55, 0.02)
+    p = Parametres(**EXEMPLE, couverture=cv, comptabilite_couverture=True, provision_ouverture=False)
+    chemin = trajectoire_choc(COURS, -0.6, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    perte = 3_150_000 - 40 * COURS * 0.4
+    gain_put = 20 * (0.8 - 0.4) * COURS - cv.prime_put_relative() * 20 * COURS
+    assert r["provision"][0, 0] == pytest.approx(perte - min(gain_put, 0.5 * perte))
+    # Efficacité de 50 % : la moitié du résultat du put va directement en résultat.
+    demi = simuler(replace(p, efficacite_couverture=0.5), chemin)
+    assert demi["provision"][0, 0] == pytest.approx(perte - 0.5 * gain_put)
+    assert demi["options_en_resultat"][0, 0] == pytest.approx(0.5 * gain_put)
+
+
+def test_perte_differee_du_call_couverte_par_le_gain_latent():
+    # Collar payé (pas de prime nette encaissée) : le call fait partie de la relation de couverture.
+    cv = Couverture("collar", 1.0, 0.9, 1.3, 0.55, 0.02)
+    assert cv.prime_nette_relative() >= 0 and cv.call_designable()
+    p = Parametres(**dict(EXEMPLE, lots=[(40.0, COURS)]), couverture=cv, comptabilite_couverture=True)
+    chemin = trajectoire_choc(COURS, 1.0, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    assert r["couverture_differee"][0, 0] < 0
+    assert r["provision"][0, 0] == 0          # perte du call couverte par le gain latent du bitcoin couvert
+
+
+def test_seuil_130_avec_autres_actifs_eligibles():
+    p = Parametres(**dict(EXEMPLE, tresorerie_eur=0.0, resultat_hors_btc=0.0))
+    chemin = trajectoire_choc(COURS, 0.0, mois_necessaires(p))[None, :]
+    assert simuler(p, chemin)["sous_seuil_liquide"][0, 0]
+    assert not simuler(replace(p, autres_actifs_eligibles=600_000), chemin)["sous_seuil_liquide"][0, 0]
+
+
+def test_conversion_et_profil_de_flux():
+    p = Parametres(**EXEMPLE)
+    chemin = trajectoire_choc(COURS, 0.0, mois_necessaires(p))[None, :]
+    plein = simuler(p, chemin)["tresorerie"][0, 0]
+    moitie = simuler(replace(p, conversion_tresorerie=0.5), chemin)
+    assert plein - moitie["tresorerie"][0, 0] == pytest.approx(150_000)
+    assert moitie["resultat_comptable_av_is"][0, 0] == pytest.approx(300_000)     # le résultat comptable ne change pas
+    annuel = simuler(replace(p, profil_flux="annuel"), chemin)
+    assert annuel["tresorerie"][0, 0] == pytest.approx(plein)
+    assert annuel["tresorerie_mensuelle"][0, 6] == pytest.approx(600_000)
+
+
+def test_krach_avec_reprise_vend_plus_que_la_baisse_lineaire():
+    # Pertes d'exploitation mensuelles : la trésorerie s'épuise pendant le creux du krach.
+    p = Parametres(**dict(EXEMPLE, tresorerie_eur=50_000.0, resultat_hors_btc=-600_000.0))
+    st = scenarios_stress(p, COURS, {"lineaire": -0.35, "krach": ((3, -0.70), (12, -0.35))})
+    assert st["krach"]["choc"] == pytest.approx(-0.35) and st["krach"]["creux"] == pytest.approx(-0.70)
+    assert st["krach"]["cours_final"] == pytest.approx(st["lineaire"]["cours_final"])
+    assert st["krach"]["btc_vendus"] > st["lineaire"]["btc_vendus"]
+    assert st["krach"]["marge_reglementaire"] < st["lineaire"]["marge_reglementaire"]

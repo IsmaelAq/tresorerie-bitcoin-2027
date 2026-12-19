@@ -17,10 +17,13 @@ const SCHEMA = [
   { id: "frais_generaux", type: "eur", def: 1600000, etape: 1, cat: "societe", niveau: "essentiel", aide: true, min: 0 },
   { id: "encours_geres", type: "eur", def: 400000000, etape: 1, cat: "societe", niveau: "essentiel", aide: true, min: 0 },
   { id: "resultat_hors_btc", type: "eur", def: 300000, etape: 1, cat: "societe", niveau: "avance", aide: true },
+  { id: "conversion_tresorerie", type: "pct", def: 100, etape: 1, cat: "liquidite", niveau: "avance", aide: true, min: 0, max: 100, pas: 5 },
+  { id: "profil_flux", type: "select", def: "mensuel", options: ["mensuel", "trimestriel", "annuel"], etape: 1, cat: "liquidite", niveau: "avance" },
   { id: "deductions_prudentielles", type: "eur", def: 0, etape: 1, cat: "reglementaire", niveau: "avance", aide: true, min: 0 },
   { id: "assurance_rc_pro", type: "bool", def: true, etape: 1, cat: "reglementaire", niveau: "avance", recharge: true, si: (p) => p.statut !== "OPCVM" },
   { id: "encours_fia", type: "eur", def: 0, etape: 1, cat: "reglementaire", niveau: "avance", aide: true, min: 0, si: (p) => p.statut !== "OPCVM" && !p.assurance_rc_pro },
   { id: "provision_ouverture", type: "bool", def: true, etape: 1, cat: "comptabilite", niveau: "avance" },
+  { id: "autres_actifs_eligibles", type: "eur", def: 0, etape: 1, cat: "reglementaire", niveau: "avance", aide: true, min: 0 },
 
   { id: "lots", type: "lots", etape: 2, cat: "bitcoin", niveau: "essentiel" },
   { id: "cours_depart", type: "eur", def: 85000, etape: 2, cat: "bitcoin", niveau: "essentiel", min: 1, aideDyn: "cours" },
@@ -33,7 +36,8 @@ const SCHEMA = [
   { id: "n_exercices", type: "select", def: "3", options: ["1", "2", "3", "5"], etape: 3, cat: "marche", niveau: "essentiel" },
   { id: "n_trajectoires", type: "int", def: 5000, etape: 3, cat: "marche", niveau: "essentiel", min: 100, max: 50000, pas: 1000 },
   { id: "modele", type: "select", def: "historique", options: ["historique", "sauts"], etape: 3, cat: "marche", niveau: "essentiel", recharge: true },
-  { id: "lecture_fiscale", type: "select", def: "A", options: ["A", "B"], etape: 3, cat: "fiscalite", niveau: "essentiel" },
+  { id: "lecture_fiscale", type: "select", def: "A", options: ["A", "B"], etape: 3, cat: "fiscalite", niveau: "essentiel", recharge: true },
+  { id: "base_fiscale_b_ouverture", type: "select", def: "valeur_venale", options: ["valeur_venale", "cout"], etape: 3, cat: "fiscalite", niveau: "avance", aide: true },
   { id: "tendance_historique", type: "select", def: "0", options: ["0", "0.1", "-0.1", "historique"], etape: 3, cat: "marche", niveau: "avance", si: (p) => p.modele === "historique" },
   { id: "mois_par_bloc", type: "select", def: "3", options: ["1", "3", "6"], etape: 3, cat: "marche", niveau: "avance", si: (p) => p.modele === "historique" },
   { id: "derive", type: "pct", def: 0, etape: 3, cat: "marche", niveau: "avance", pas: 5, si: (p) => p.modele === "sauts" },
@@ -60,7 +64,8 @@ const SCHEMA = [
   { id: "frais_transaction", type: "pct", def: 0.25, etape: null, cat: "couverture", niveau: "avance", min: 0, pas: 0.05 },
   { id: "collateral", type: "pct", def: 0, etape: null, cat: "couverture", niveau: "avance", min: 0, max: 100, pas: 5 },
   { id: "couverture_documentee", type: "bool", def: false, etape: null, cat: "couverture", niveau: "avance", recharge: true },
-  { id: "comptabilite_couverture", type: "bool", def: false, etape: null, cat: "couverture", niveau: "avance", desactive: (p) => !p.couverture_documentee },
+  { id: "comptabilite_couverture", type: "bool", def: false, etape: null, cat: "couverture", niveau: "avance", recharge: true, desactive: (p) => !p.couverture_documentee },
+  { id: "efficacite_couverture", type: "pct", def: 100, etape: null, cat: "couverture", niveau: "avance", aide: true, min: 0, max: 100, pas: 5, si: (p) => p.couverture_documentee && p.comptabilite_couverture },
   { id: "appliquer_resultats", type: "bool", def: false, etape: null, cat: "couverture", niveau: "essentiel" },
 ];
 const PAR_ID = Object.fromEntries(SCHEMA.map((f) => [f.id, f]));
@@ -92,7 +97,7 @@ const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<
 let worker = null, prochainId = 1;
 const attentes = new Map();
 function demarrerMoteur() {
-  worker = new Worker("js/worker.js?v=6");
+  worker = new Worker("js/worker.js?v=7");
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === "etat") afficherEtat(t(m.cle));
@@ -136,7 +141,9 @@ function parametresMoteur() {
     annee_depart: ANNEE, lots, methode: p.methode,
     tresorerie_eur: n(p.tresorerie_eur), capitaux_propres: n(p.capitaux_propres), deductions_prudentielles: n(p.deductions_prudentielles),
     frais_generaux: n(p.frais_generaux), encours_geres: n(p.encours_geres), statut: p.statut, encours_fia: n(p.encours_fia),
-    assurance_rc_pro: !!p.assurance_rc_pro, provision_ouverture: p.provision_ouverture !== false, resultat_hors_btc: n(p.resultat_hors_btc), cours_depart: n(p.cours_depart),
+    assurance_rc_pro: !!p.assurance_rc_pro, provision_ouverture: p.provision_ouverture !== false,
+    base_fiscale_b_ouverture: p.base_fiscale_b_ouverture || "valeur_venale", conversion_tresorerie: n(p.conversion_tresorerie ?? 100) / 100,
+    profil_flux: p.profil_flux || "mensuel", autres_actifs_eligibles: n(p.autres_actifs_eligibles || 0), resultat_hors_btc: n(p.resultat_hors_btc), cours_depart: n(p.cours_depart),
     taux_is: n(p.taux_is) / 100, taux_reduit_pme: !!p.taux_reduit_pme, plafond_taux_reduit: n(p.plafond_taux_reduit),
     contribution_sociale: !!p.contribution_sociale, lecture_fiscale: p.lecture_fiscale, provision_deductible: !!p.provision_deductible,
     deficit_reporte: n(p.deficit_reporte), tresorerie_minimum: n(p.tresorerie_minimum), frais_cession: n(p.frais_cession) / 100,
@@ -152,6 +159,7 @@ function parametresMoteur() {
       part: n(p.part) / 100, k_put: n(p.k_put) / 100, k_call: n(p.k_call) / 100, volatilite: n(p.vol_implicite) / 100,
       taux: n(p.taux_options) / 100, frais_transaction: n(p.frais_transaction) / 100, collateral: n(p.collateral) / 100,
       comptabilite_couverture: !!(p.couverture_documentee && p.comptabilite_couverture), reglement: p.reglement || "especes",
+      efficacite: n(p.efficacite_couverture ?? 100) / 100,
     },
     optimisation: { contrainte: p.opt_contrainte, cout: p.opt_cout,
       limite: p.opt_contrainte === "marge_min_p5" ? n(p.opt_limite) : n(p.opt_limite) / 100 },
@@ -561,6 +569,7 @@ function rendreResultats() {
       <div class="actions"><button type="button" class="btn secondaire petit" id="res-enregistrer">${t("res.enregistrer")}</button>
       <button type="button" class="btn secondaire petit" id="res-rapport">${t("res.exporter")}</button>
       <button type="button" class="btn petit" id="res-rapport-court">${t("res.exporter_court")}</button></div></div>
+    ${r.couverture_theorique ? `<p class="avertissement" style="margin:0 0 12px"><b>${t("couv.theorique.titre")}</b>${t("couv.theorique")}</p>` : ""}
     <p class="intro">${nombre(s.n_trajectoires)} · ${s.exercices[0]}–${s.exercices[E - 1]} · ${t("p.modele." + P.modele)} · ${t("p.lecture_fiscale." + lecture)} · ${t("p.strategie")} : ${strat}</p>
     <div class="grille g4" style="margin-bottom:16px">
       ${carteKpi("marge", t("res.kpi.marge"), compact(k.marge), t("res.kpi.marge.txt", { p5: compact(s.marge_min_quantiles[0]) }), niveau("marge", { med: k.marge, p5: s.marge_min_quantiles[0] }, s.minimum_amf), delta("marge", k.marge, compact))}
@@ -690,7 +699,7 @@ function resumeTexte(r) {
 }
 
 /* ---------- Stress tests et sensibilité ---------- */
-const ORDRE_STRESS = ["correction", "baissier", "severe", "extreme", "haussier", "personnalise"];
+const ORDRE_STRESS = ["correction", "baissier", "severe", "extreme", "krach_reprise", "haussier", "personnalise"];
 const LIGNES_STRESS = ["choc", "cours_final", "valeur_btc", "tresorerie_cloture", "valeur_portefeuille", "ecart_evaluation", "provision", "resultat_hors_btc", "resultat_comptable", "resultat_fiscal", "impot", "tresorerie_apres_is", "fonds_propres_reglementaires", "marge_reglementaire", "btc_vendus"];
 function colonneOuverture(i) {
   return { cours_final: i.cours, valeur_btc: i.valeur_btc, tresorerie_cloture: i.tresorerie_eur, valeur_portefeuille: i.valeur_portefeuille,
@@ -700,10 +709,10 @@ function colonneOuverture(i) {
 function tableStress(donnees) {
   const st = donnees.scenarios || donnees, init = donnees.initial ? colonneOuverture(donnees.initial) : null;
   const noms = ORDRE_STRESS.filter((n) => st[n]);
-  const fmt = (cle, v) => v == null ? "—" : cle === "choc" ? (v > 0 ? "+" : "") + pct(v, 0) : cle === "btc_vendus" ? nombre(v, 3) : euros(v);
+  const fmt = (cle, v, n) => v == null ? "—" : cle === "choc" ? (n && st[n] && st[n].creux != null ? pct(st[n].creux, 0) + " → " : "") + (v > 0 ? "+" : "") + pct(v, 0) : cle === "btc_vendus" ? nombre(v, 3) : euros(v);
   const neg = (cle, v) => (cle === "marge_reglementaire" || cle === "ecart_evaluation") && v < 0 ? "negatif" : "";
   return `<table class="donnees"><caption>${t("stress.titre")}<br><span class="aide" style="font-weight:400">${t("stress.note_ouverture")}</span></caption><thead><tr><th scope="col"></th>${init ? `<th scope="col" class="ouverture">${t("stress.ouverture")}</th>` : ""}${noms.map((n) => `<th scope="col">${t("stress." + n)}</th>`).join("")}</tr></thead><tbody>
-    ${LIGNES_STRESS.map((cle) => `<tr class="${cle === "marge_reglementaire" ? "fort" : ""}"><td>${t("stress.l." + cle)}</td>${init ? `<td class="ouverture ${neg(cle, init[cle])}">${fmt(cle, init[cle])}</td>` : ""}${noms.map((n) => `<td class="${neg(cle, st[n][cle])}">${fmt(cle, st[n][cle])}${cle === "btc_vendus" && st[n].defaut_tresorerie ? " ⚠" : ""}</td>`).join("")}</tr>`).join("")}
+    ${LIGNES_STRESS.map((cle) => `<tr class="${cle === "marge_reglementaire" ? "fort" : ""}"><td>${t("stress.l." + cle)}</td>${init ? `<td class="ouverture ${neg(cle, init[cle])}">${fmt(cle, init[cle])}</td>` : ""}${noms.map((n) => `<td class="${neg(cle, st[n][cle])}">${fmt(cle, st[n][cle], n)}${cle === "btc_vendus" && st[n].defaut_tresorerie ? " ⚠" : ""}</td>`).join("")}</tr>`).join("")}
   </tbody></table>`;
 }
 function rendreStress() {
@@ -772,6 +781,7 @@ function rendreCouverture() {
     <div class="tableau" id="t-protections"></div>
     <div class="tableau" id="t-decomposition"></div>
     <div class="carte" id="c-optimisation"></div>
+    ${etat.params.couverture_documentee && etat.params.comptabilite_couverture ? `<div class="avertissement"><b>${t("couv.theorique.titre")}</b>${t("couv.theorique")}</div>` : ""}
     <div class="avertissement"><b>${t("couv.avert.titre")}</b>${t("couv.avert")}</div>`;
   const fs = document.createElement("fieldset");
   fs.innerHTML = `<legend>${t("cat.couverture")}</legend>`;
