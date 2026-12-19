@@ -32,7 +32,7 @@ creux = annee[:, 1:].min(axis=1)
 selection = (creux <= 0.8 * S0) & (annee[:, 12] >= 1.25 * creux)
 
 
-def mesurer(horizon):
+def mesurer(horizon, selection=selection):
     sim.HORIZON_ALERTE = horizon
     r = sim.simuler(p, cours)
     a, v = r["mois_alerte_tresorerie"], r["mois_vente_forcee"]
@@ -46,9 +46,12 @@ def mesurer(horizon):
                 avance_med=float(np.median((v - a)[anticipee & (v > a)])) if (anticipee & (v > a)).any() else float("nan"))
 
 
-print(f"Trajectoires « baisse puis reprise » : {selection.sum()} sur {N}")
-for h in (1, 3, 6):
-    x = mesurer(h)
+toutes = np.ones(N, dtype=bool)
+for titre, sel in (("TOUTES les trajectoires (ce qu'un desk voit en temps réel)", toutes),
+                   ("trajectoires « baisse puis reprise » (sélection qui connaît la suite : conditionnel)", selection)):
+  print(f"\n{titre} : {sel.sum()} sur {N}")
+  for h in (1, 3, 6):
+    x = mesurer(h, sel)
     fa = x["fausses"] / x["alertes"] if x["alertes"] else float("nan")
-    print(f"horizon {h} mois : alertes {x['alertes']}, sans vente forcée dans les 3 mois {x['fausses']} ({fa:.1%}) ; "
+    print("  " + f"horizon {h} mois : alertes {x['alertes']}, sans vente forcée dans les 3 mois {x['fausses']} ({fa:.1%}) ; "
           f"ventes forcées {x['ventes']}, dont sans alerte préalable {x['sans_avance']} ; avance médiane {x['avance_med']:.0f} mois")
