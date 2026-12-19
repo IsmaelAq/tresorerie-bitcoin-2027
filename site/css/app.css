@@ -68,6 +68,8 @@ input:focus, select:focus { border-color: var(--turquoise); outline: none; box-s
 input:disabled, select:disabled { background: var(--fond); color: var(--gris); }
 .coche { display: flex; gap: 10px; align-items: flex-start; min-height: 30px; cursor: pointer; }
 .coche input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--turquoise); }
+fieldset { border: 1px solid var(--trait); border-radius: var(--rayon); padding: 14px 16px 16px; margin: 0; background: var(--carte); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+legend { padding: 0 6px; font-weight: 650; color: var(--nuit); }
 .champs { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
 details.avances { border-top: 1px dashed var(--trait-2); padding-top: 10px; }
 details.avances > summary, details.repli > summary { cursor: pointer; font-weight: 600; color: var(--turquoise-fonce); min-height: 36px; display: flex; align-items: center; gap: 8px; list-style: none; }
@@ -284,7 +286,7 @@ body.mode-expert .simplifie-seul { display: none !important; }
   .panneau-hypotheses summary { cursor: pointer; display: flex; flex-direction: column; }
   .panneau-hypotheses summary h2::after { content: " ▾"; color: var(--turquoise-fonce); }
   .panneau-hypotheses details[open] summary h2::after { content: " ▴"; }
-  .deux-col > .cote { order: -1; }
+  #vue-simulation .deux-col > .cote { order: -1; }
   .chiffres { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chiffre:nth-child(3) { border-left: 0; }
   .chiffre:nth-child(n+3) { border-top: 1px solid var(--trait); }

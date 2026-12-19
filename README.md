@@ -119,6 +119,14 @@ scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 - Résultat hors bitcoin constant d'une année à l'autre ; pas de corrélation avec le marché du bitcoin.
 - Optimisation sur une grille (61 combinaisons, au plus 2 000 trajectoires) : outil d'exploration.
 
+## Interface
+
+- **Vue d'ensemble** (page d'arrivée) : hypothèses principales à gauche, résultats en quatre questions à droite (situation, niveau de risque, scénario défavorable, points à étudier). Une simulation se lance à l'ouverture.
+- **Simulation** : un seul formulaire rangé par thème ; en mode Simplifié les paramètres avancés sont repliés, en mode Avancé tout est visible.
+- **Analyse des risques** : stress tests (avec stress inversé et journal comptable), sensibilité, liquidité, couverture (décomposition, optimisation), politiques.
+- **Méthodologie** : règles classées par nature avec filtre, formules et modèles, limites.
+- Les deux modes partagent le même état et le même moteur ; le changement de mode conserve paramètres et résultats.
+
 ## Déploiement
 
 Le workflow `Site` lance les tests, télécharge l'historique, assemble `site/` et le moteur, puis publie
