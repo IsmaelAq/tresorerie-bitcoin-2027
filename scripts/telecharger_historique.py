@@ -50,7 +50,8 @@ def main():
         w.writerow(["date", "cours"])
         for ts, c in lignes:
             w.writerow([dt.datetime.fromtimestamp(ts, dt.timezone.utc).date().isoformat(), f"{c:.2f}"])
-    print(f"{len(lignes)} jours, du {lignes[0][0]} au {lignes[-1][0]} -> {SORTIE}")
+    jour = lambda ts: dt.datetime.fromtimestamp(ts, dt.timezone.utc).date()
+    print(f"{len(lignes)} jours, du {jour(lignes[0][0])} au {jour(lignes[-1][0])} -> {SORTIE}")
 
 
 if __name__ == "__main__":
