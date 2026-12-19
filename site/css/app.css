@@ -71,7 +71,7 @@ legend { padding: 0 6px; font-weight: 650; color: var(--nuit); }
 details.avances { border-top: 1px dashed var(--trait-2); padding-top: 12px; }
 details.avances > summary { cursor: pointer; font-weight: 600; color: var(--turquoise-fonce); min-height: 32px; display: flex; align-items: center; gap: 6px; }
 details.avances[open] > summary { margin-bottom: 14px; }
-.hypothese { border-left: 3px solid var(--orange); padding-left: 10px; }
+p.hypothese { border-left: 3px solid var(--orange); padding-left: 10px; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 20px; min-height: 44px; border-radius: 9px; border: 1px solid transparent; background: var(--nuit); color: #fff; font-weight: 600; cursor: pointer; text-decoration: none; }
 .btn:hover { background: var(--nuit-3); color: #fff; }
