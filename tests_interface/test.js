@@ -132,6 +132,15 @@ const T = () => w.__test;
   w.location.hash = "simulation"; await attendre(300);
   verifier(d.querySelector("#f-part_revenus_btc"), "simulation : champ « part des revenus liée au bitcoin »");
 
+  // Cas « trou d'air » : lien direct, alerte avant la vente forcée
+  w.location.hash = "cas/trou-air"; await attendre(300);
+  verifier(await attendreQue(() => T().etat().stress && T().etat().stress.scenarios.trou_air && !T().etat().calcul, 60000), "cas trou d'air : calcul lancé par le lien");
+  await attendre(400);
+  const ta = T().etat().stress.scenarios.trou_air;
+  verifier(ta.mois_alerte_tresorerie === 3 && ta.mois_vente_forcee === 4 && ta.marge_reglementaire > 0, `cas trou d'air : alerte en mars, vente en avril, clôture au-dessus du minimum (${ta.mois_alerte_tresorerie}, ${ta.mois_vente_forcee})`);
+  verifier(/alerte en mars 2027/.test(texte("treso-mois-texte")), "cas trou d'air : phrase lisible pour le lecteur");
+  verifier(!echartsCharge || d.querySelector("#g-treso-mois svg"), "cas trou d'air : graphique de trésorerie mensuelle");
+
   // Feuille de route IA
   w.location.hash = "feuille"; await attendre(400);
   verifier(d.querySelectorAll("#vue-feuille .chantier").length === 6, "feuille de route : six chantiers");

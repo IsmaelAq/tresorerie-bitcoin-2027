@@ -35,6 +35,7 @@ from .fiscal import PLAFOND_TAUX_REDUIT, impot_societes, imputer_deficits
 from .options import Couverture
 
 # Ventes nécessaires (comptées comme forcées) : décaissement qui oblige à vendre du bitcoin.
+HORIZON_ALERTE = 3   # mois : horizon de l'alerte de trésorerie anticipée
 MOTIFS = ("exploitation", "impot", "primes_options", "collateral", "reglement_options")
 MOTIFS_OPTIONS = ("primes_options", "collateral", "reglement_options")
 # Sorties de bitcoin non forcées : ventes décidées et livraisons prévues au contrat d'option.
@@ -186,6 +187,9 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
     differe_call = np.zeros(n)       # résultat différé de la jambe call d'un collar (limite la hausse)
     liberation = np.zeros(n)
     mois_vente_forcee = np.full(n, -1)
+    # Alerte de trésorerie anticipée : premier mois où la trésorerie, si elle continuait à baisser au rythme
+    # du dernier mois pendant HORIZON_ALERTE mois, passerait sous la trésorerie minimum (ou sous 0).
+    mois_alerte_tresorerie = np.full(n, -1)
     defaut_tresorerie = np.zeros(n, dtype=bool)
     btc_vendus_force = np.zeros(n)
     btc_vendus_volontaire = np.zeros(n)
@@ -291,6 +295,7 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
     call_couvrant = cv.call_designable()
 
     tresorerie_mensuelle[:, 0] = tresorerie
+    tresorerie_precedente = tresorerie.copy()
     ouvrir_couverture(0)
     exercice_paye = 0
     for t in range(1, T + 1):
@@ -425,6 +430,11 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             sorties["tresorerie_apres_is"][:, exercice_paye] = tresorerie
             exercice_paye += 1
         tresorerie_mensuelle[:, t] = tresorerie + collateral
+        rythme = np.minimum(tresorerie - tresorerie_precedente, 0.0)
+        projection = tresorerie + HORIZON_ALERTE * rythme
+        alerte = (mois_alerte_tresorerie < 0) & ((projection < p.tresorerie_minimum - 1e-9) | (mois_vente_forcee == t))
+        mois_alerte_tresorerie[alerte] = t
+        tresorerie_precedente = tresorerie.copy()
         total = tresorerie + collateral + quantite() * cours[:, t]
         valeur_totale_max = np.maximum(valeur_totale_max, total)
         drawdown_tresorerie = np.maximum(drawdown_tresorerie, 1.0 - total / valeur_totale_max)
@@ -435,6 +445,7 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
         "seuil_liquide": seuil_liquide,
         "exigence": ex,
         "mois_vente_forcee": mois_vente_forcee,
+        "mois_alerte_tresorerie": mois_alerte_tresorerie,
         "btc_vendus_force": btc_vendus_force,
         "btc_vendus_volontaire": btc_vendus_volontaire,
         "ventes_impot": ventes["impot"],

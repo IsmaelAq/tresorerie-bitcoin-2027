@@ -22,6 +22,8 @@ SCENARIOS = {
     "haussier": 1.00,
     # Chute brutale puis reprise partielle : -70 % en 3 mois, puis remontée à -35 % à la clôture.
     "krach_reprise": ((3, -0.70), (12, -0.35)),
+    # Trou d'air : -75 % en 4 mois, puis remontée au-dessus du cours de départ (+10 %) à la clôture.
+    "trou_air": ((4, -0.75), (12, 0.10)),
 }
 
 
@@ -66,6 +68,10 @@ def _indicateurs(res: dict, k: int = 0, resultat_hors_btc: float = 0.0) -> list:
             "btc_vendus": float(res["btc_vendus_force"][i] + res["btc_vendus_volontaire"][i]),
             "ventes_necessaires": float(res["ventes_impot"][i] + res["ventes_options"][i] + res["ventes_exploitation"][i]),
             "defaut_tresorerie": bool(res["defaut_tresorerie"][i]),
+            # Mois comptés depuis le 31/12 de départ (1 = janvier) ; None si l'événement n'arrive pas.
+            "mois_alerte_tresorerie": int(res["mois_alerte_tresorerie"][i]) if res["mois_alerte_tresorerie"][i] >= 0 else None,
+            "mois_vente_forcee": int(res["mois_vente_forcee"][i]) if res["mois_vente_forcee"][i] >= 0 else None,
+            "tresorerie_min_exercice": float(res["tresorerie_mensuelle"][i, 1:13 * (k + 1)].min()),
         })
     return sortie
 
@@ -83,7 +89,9 @@ def scenarios_stress(p: Parametres, cours_initial: float, chocs: dict = None) ->
     for nom, ligne in zip(noms, lignes):
         c = chocs[nom]
         if isinstance(c, (tuple, list)):
-            ligne = dict(ligne, creux=float(min(v for _, v in c)), chemin=[[int(m), float(v)] for m, v in c])
+            ligne = dict(ligne, creux=float(min(v for _, v in c)), chemin=[[int(m), float(v)] for m, v in c],
+                         tresorerie_mois=[float(x) for x in res["tresorerie_mensuelle"][noms.index(nom), :13]],
+                         cours_mois=[float(x) for x in cours[noms.index(nom), :13]])
             c = float(c[-1][1])
         sortie[nom] = dict(choc=c, **ligne)
     return sortie

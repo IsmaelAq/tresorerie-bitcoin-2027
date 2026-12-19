@@ -98,7 +98,7 @@ const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<
 let worker = null, prochainId = 1;
 const attentes = new Map();
 function demarrerMoteur() {
-  worker = new Worker("js/worker.js?v=13");
+  worker = new Worker("js/worker.js?v=14");
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === "etat") afficherEtat(t(m.cle));
@@ -365,6 +365,7 @@ function afficherVue(cible) {
 function suivreAncre() {
   const h = location.hash.slice(1);
   if (h === "presentation") { if (typeof ouvrirPresentation === "function") ouvrirPresentation(); return; }
+  if (h === "cas/trou-air") { chargerCasTrouAir(); return; }
   if (typeof fermerPresentation === "function" && !$("presentation").hidden) fermerPresentation();
   afficherVue(h);
 }
@@ -977,8 +978,8 @@ function resumeTexte(r) {
 }
 
 /* ---------- Stress tests et sensibilité ---------- */
-const ORDRE_STRESS = ["correction", "baissier", "severe", "extreme", "krach_reprise", "haussier", "personnalise"];
-const LIGNES_STRESS = ["choc", "cours_final", "valeur_btc", "tresorerie_cloture", "valeur_portefeuille", "ecart_evaluation", "provision", "resultat_hors_btc", "resultat_comptable", "resultat_fiscal", "impot", "tresorerie_apres_is", "fonds_propres_reglementaires", "marge_reglementaire", "btc_vendus"];
+const ORDRE_STRESS = ["correction", "baissier", "severe", "extreme", "krach_reprise", "trou_air", "haussier", "personnalise"];
+const LIGNES_STRESS = ["choc", "cours_final", "valeur_btc", "tresorerie_cloture", "valeur_portefeuille", "ecart_evaluation", "provision", "resultat_hors_btc", "resultat_comptable", "resultat_fiscal", "impot", "tresorerie_apres_is", "fonds_propres_reglementaires", "marge_reglementaire", "btc_vendus", "tresorerie_min_exercice", "mois_alerte_tresorerie", "mois_vente_forcee"];
 function colonneOuverture(i) {
   return { cours_final: i.cours, valeur_btc: i.valeur_btc, tresorerie_cloture: i.tresorerie_eur, valeur_portefeuille: i.valeur_portefeuille,
     ecart_evaluation: i.valeur_btc - i.cout, provision: i.provision, fonds_propres_reglementaires: i.fonds_propres_reglementaires,
@@ -987,11 +988,47 @@ function colonneOuverture(i) {
 function tableStress(donnees) {
   const st = donnees.scenarios || donnees, init = donnees.initial ? colonneOuverture(donnees.initial) : null;
   const noms = ORDRE_STRESS.filter((n) => st[n]);
-  const fmt = (cle, v, n) => v == null ? "—" : cle === "choc" ? (n && st[n] && st[n].creux != null ? pct(st[n].creux, 0) + " → " : "") + (v > 0 ? "+" : "") + pct(v, 0) : cle === "btc_vendus" ? nombre(v, 3) : euros(v);
+  const fmt = (cle, v, n) => v == null ? "—" : cle.startsWith("mois_") ? moisTexte(v) : cle === "choc" ? (n && st[n] && st[n].creux != null ? pct(st[n].creux, 0) + " → " : "") + (v > 0 ? "+" : "") + pct(v, 0) : cle === "btc_vendus" ? nombre(v, 3) : euros(v);
   const neg = (cle, v) => (cle === "marge_reglementaire" || cle === "ecart_evaluation") && v < 0 ? "negatif" : "";
   return `<table class="donnees"><caption>${t("stress.titre")}<br><span class="aide" style="font-weight:400">${t("stress.note_ouverture")}</span></caption><thead><tr><th scope="col"></th>${init ? `<th scope="col" class="ouverture">${t("stress.ouverture")}</th>` : ""}${noms.map((n) => `<th scope="col">${t("stress." + n)}</th>`).join("")}</tr></thead><tbody>
     ${LIGNES_STRESS.map((cle) => `<tr class="${cle === "marge_reglementaire" ? "fort" : ""}"><td>${t("stress.l." + cle)}</td>${init ? `<td class="ouverture ${neg(cle, init[cle])}">${fmt(cle, init[cle])}</td>` : ""}${noms.map((n) => `<td class="${neg(cle, st[n][cle])}">${fmt(cle, st[n][cle], n)}${cle === "btc_vendus" && st[n].defaut_tresorerie ? " ⚠" : ""}</td>`).join("")}</tr>`).join("")}
   </tbody></table>`;
+}
+/* Scénarios avec un chemin (krach puis reprise, trou d'air) : la trésorerie mois par mois, le plancher,
+   la première alerte et la première vente forcée. Le contrôle des fonds propres n'a lieu qu'à la clôture ;
+   la trésorerie, elle, peut manquer avant. */
+function majTresorerieMois() {
+  const box = $("c-treso-mois");
+  if (!box) return;
+  const st = etat.stress && etat.stress.scenarios;
+  const noms = st ? ["krach_reprise", "trou_air"].filter((n) => st[n] && st[n].tresorerie_mois) : [];
+  if (!noms.length) { box.hidden = true; return; }
+  const P = etat.parametresResultats || etat.params, plancher = Number(P.tresorerie_minimum) || 0;
+  grapheTresorerieMois($("g-treso-mois"), noms.map((n) => ({ nom: t("stress." + n), donnees: st[n] })), {
+    plancher, libelle: t("stress.mois.titre"), format: compact, mois: (i) => moisTexte(i),
+    textes: { plancher: plancher > 0 ? t("p.tresorerie_minimum") : "0 €", alerte: t("stress.mois.alerte"), vente: t("stress.mois.vente") },
+  });
+  $("treso-mois-texte").innerHTML = `<ul class="liste-mois">${noms.map((n) => {
+    const x = st[n];
+    const fin = t(x.marge_reglementaire >= 0 ? "stress.mois.fin_ok" : "stress.mois.fin_ko", { m: compact(x.marge_reglementaire) });
+    const evts = x.mois_alerte_tresorerie == null ? t("stress.mois.aucune")
+      : t("stress.mois.evts", { a: moisTexte(x.mois_alerte_tresorerie), v: x.mois_vente_forcee == null ? t("stress.mois.pas_vente") : moisTexte(x.mois_vente_forcee),
+          q: nombre(x.btc_vendus, 2), b: compact(x.tresorerie_min_exercice) });
+    return `<li><b>${t("stress." + n)}</b> · ${fin} ${evts}</li>`;
+  }).join("")}</ul>`;
+}
+/* Cas « trou d'air » : chiffres synthétiques qui montrent une clôture au-dessus du minimum AMF
+   malgré un manque de trésorerie en cours d'année. Lien direct : #cas/trou-air */
+// Cours de départ figé (42 844 €) : les chiffres du cas restent identiques quand l'historique est mis à jour.
+const CAS_TROU_AIR = { tresorerie_eur: 150000, tresorerie_minimum: 100000, part_revenus_btc: 60, capitaux_propres: 1500000, n_exercices: "1", cours_depart: 42844 };
+async function chargerCasTrouAir() {
+  etat.params = { ...DEFAUTS, lots: DEFAUTS.lots.map((l) => [...l]), modele: etat.params.modele, ...CAS_TROU_AIR };
+  enregistrerBrouillon();
+  etat.resultats = null; etat.modifie = false;
+  history.replaceState(null, "", "#analyse/stress");
+  afficherVue("analyse/stress");
+  const lancer = () => { if (etat.resultats) return; if (etat.pret && !etat.calcul) lancerTout(true); else setTimeout(lancer, 300); };
+  lancer();
 }
 function rendreStress() {
   const v = $("vue-stress");
@@ -1000,6 +1037,8 @@ function rendreStress() {
     <button type="button" class="btn accent" id="stress-lancer" style="align-self:flex-end">${t("stress.lancer")}</button></div>
     <div class="carte graphe" style="margin-bottom:16px"><div class="graphe-entete"><h2 style="margin:0">${t("ana.g.stress")}</h2><span>${t("ana.g.stress.leg")}</span></div><div id="g-stress"></div></div>
     <div class="tableau" id="t-stress" style="margin-bottom:24px"></div>
+    <div class="carte graphe" style="margin-bottom:24px" id="c-treso-mois"><div class="graphe-entete"><h2 style="margin:0">${t("stress.mois.titre")}</h2><span>${t("stress.mois.leg")}</span></div>
+      <div id="g-treso-mois"></div><div id="treso-mois-texte"></div><p class="aide" style="margin:8px 0 0">${t("stress.mois.regle")}</p></div>
     <div class="carte" style="margin-bottom:24px" id="c-inverse"></div>
     <details class="repli" ${etat.mode === "expert" ? "open" : ""}><summary>${t("jr.titre")}</summary><div class="carte" id="c-journal"></div></details>`;
   rendreInverse(); rendreJournal();
@@ -1022,6 +1061,7 @@ function rendreStress() {
     } catch (e) { afficherEtat(t("etat.erreur") + e.message, true); } finally { b.disabled = false; }
   });
   $("t-stress").innerHTML = etat.stress ? tableStress(etat.stress) : `<p class="vide" style="padding:20px;margin:0">${t("res.vide")}</p>`;
+  majTresorerieMois();
   if (etat.stress) {
     const st = etat.stress.scenarios, noms = ORDRE_STRESS.filter((n) => st[n]);
     const minimum = etat.exigence ? etat.exigence.minimum : 0;

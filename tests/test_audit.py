@@ -359,3 +359,38 @@ def test_politiques_sans_nan_si_patrimoine_negatif():
     texte = interface.politiques(json.dumps(d))
     assert "NaN" not in texte
     assert min(x["rendement_p5"] for x in json.loads(texte)["politiques"]) >= -1.0
+
+
+# ------------------------------------------------ alerte de trésorerie ----
+
+def _cas_trou_air():
+    """Cas synthétique : trésorerie 150 k€, plancher 100 k€, 60 % des revenus liés au cours ;
+    -75 % en 4 mois puis +10 % à la clôture."""
+    p = Parametres(**dict(EXEMPLE, capitaux_propres=1_500_000.0, tresorerie_eur=150_000.0, n_exercices=1),
+                   tresorerie_minimum=100_000.0, part_revenus_btc=0.6)
+    chemin = trajectoire_choc(COURS, ((4, -0.75), (12, 0.10)), mois_necessaires(p))[None, :]
+    return p, simuler(p, chemin)
+
+
+def test_trou_air_au_dessus_du_minimum_mais_vente_forcee():
+    p, r = _cas_trou_air()
+    assert r["marge_reglementaire"][0, 0] > 0                      # clôture au-dessus du minimum AMF
+    assert r["mois_vente_forcee"][0] == 4                         # trésorerie au plancher en avril
+    assert r["btc_vendus_force"][0] > 0
+
+
+def test_alerte_avant_la_vente_forcee():
+    p, r = _cas_trou_air()
+    alerte, vente = r["mois_alerte_tresorerie"][0], r["mois_vente_forcee"][0]
+    assert 0 < alerte < vente
+    tm = r["tresorerie_mensuelle"][0]
+    # règle de l'alerte, recalculée à la main : projection à 3 mois au rythme du dernier mois
+    assert tm[alerte] + 3 * (tm[alerte] - tm[alerte - 1]) < p.tresorerie_minimum
+    for t in range(1, alerte):
+        assert tm[t] + 3 * min(tm[t] - tm[t - 1], 0) >= p.tresorerie_minimum
+
+
+def test_pas_d_alerte_si_tresorerie_stable():
+    p = Parametres(**dict(EXEMPLE, n_exercices=1))
+    chemin = trajectoire_choc(COURS, 0.0, mois_necessaires(p))[None, :]
+    assert simuler(p, chemin)["mois_alerte_tresorerie"][0] == -1

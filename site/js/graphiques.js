@@ -380,3 +380,35 @@ function grapheChaleur(conteneur, opts) {
   conteneur.setAttribute("role", "img"); conteneur.setAttribute("aria-label", opts.libelle);
   return g;
 }
+
+/* Trésorerie mois par mois sur des trajectoires de stress : une ligne par scénario, le plancher,
+   la première alerte (losange orange) et la première vente forcée (rond rouge). */
+function grapheTresorerieMois(conteneur, series, opts) {
+  if (!window.echarts) { conteneur.hidden = true; return null; }
+  const g = ecInit(conteneur, 300);
+  const couleurs = [COULEURS.nuit, COULEURS.turquoise];
+  const x = Array.from({ length: 13 }, (_, i) => opts.mois(i));
+  g.setOption({
+    animationDuration: 600,
+    legend: { top: 0, textStyle: { fontFamily: POLICE, color: COULEURS.gris }, itemWidth: 14, itemHeight: 8 },
+    grid: { left: 8, right: 24, top: 34, bottom: 8, containLabel: true },
+    xAxis: { type: "category", data: x, boundaryGap: false, ...AXE, splitLine: { show: false }, axisLabel: { ...AXE.axisLabel, hideOverlap: true } },
+    yAxis: { type: "value", ...AXE, axisLabel: { ...AXE.axisLabel, formatter: (v) => opts.format(v) } },
+    tooltip: { trigger: "axis", ...BULLE, formatter: (ps) => `<b>${ps[0].name}</b>` + ps.map((p) => `<br>${p.seriesName} : ${opts.format(p.value)}`).join("") },
+    series: series.map((s, k) => {
+      const d = s.donnees, pts = [];
+      if (d.mois_alerte_tresorerie != null && d.mois_alerte_tresorerie <= 12)
+        pts.push({ coord: [d.mois_alerte_tresorerie, d.tresorerie_mois[d.mois_alerte_tresorerie]], symbol: "diamond", symbolSize: 16,
+          itemStyle: { color: COULEURS.orange }, label: { show: true, formatter: opts.textes.alerte, position: "top", color: COULEURS.orange, fontFamily: POLICE, fontWeight: 600, fontSize: 11 } });
+      if (d.mois_vente_forcee != null && d.mois_vente_forcee <= 12)
+        pts.push({ coord: [d.mois_vente_forcee, d.tresorerie_mois[d.mois_vente_forcee]], symbol: "circle", symbolSize: 13,
+          itemStyle: { color: COULEURS.rouge }, label: { show: true, formatter: opts.textes.vente, position: "bottom", color: COULEURS.rouge, fontFamily: POLICE, fontWeight: 600, fontSize: 11 } });
+      return { name: s.nom, type: "line", data: d.tresorerie_mois, symbol: "circle", symbolSize: 5, lineStyle: { width: 2.5, color: couleurs[k % 2] },
+        itemStyle: { color: couleurs[k % 2] }, markPoint: { data: pts, silent: true },
+        markLine: k === 0 ? { symbol: "none", silent: true, data: [{ yAxis: opts.plancher, lineStyle: { color: COULEURS.rouge, type: "dashed" },
+          label: { formatter: opts.textes.plancher, position: "insideEndTop", color: COULEURS.rouge, fontFamily: POLICE, fontWeight: 600, fontSize: 11 } }] } : undefined };
+    }),
+  }, true);
+  conteneur.setAttribute("role", "img"); conteneur.setAttribute("aria-label", opts.libelle);
+  return g;
+}
