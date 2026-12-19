@@ -58,7 +58,7 @@ label.choix { display: flex; gap: 8px; align-items: center; min-height: 36px; cu
 .texte p { margin: 0 0 8px; color: var(--encre-2); }
 
 .tuile { border-radius: 12px; background: var(--carte); border: 1px solid var(--trait); padding: 18px; display: flex; flex-direction: column; gap: 6px; }
-.tuile.sombre { border: 0; }
+.tuile.sombre { background: var(--encre); color: #F4F2EC; border: 0; }
 .tuile .etiquette { font-size: 12px; color: var(--gris); }
 .tuile.sombre .etiquette { color: #B9B7AF; letter-spacing: 0; text-transform: none; }
 .tuile .valeur { font-family: var(--mono); font-size: 30px; }
