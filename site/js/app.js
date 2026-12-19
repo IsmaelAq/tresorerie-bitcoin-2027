@@ -339,7 +339,7 @@ function majInfosVives() {
 }
 
 /* ---------- Navigation : 4 entrées, l'analyse des risques en onglets ---------- */
-const VUES = ["tableau", "simulation", "analyse", "methodologie", "reglages"];
+const VUES = ["tableau", "simulation", "analyse", "methodologie", "feuille", "reglages"];
 const ONGLETS = ["stress", "sensibilite", "liquidite", "couverture", "politiques"];
 const ANCIENNES = { accueil: "tableau", resultats: "tableau", stress: "analyse/stress", couverture: "analyse/couverture", politiques: "analyse/politiques" };
 etat.onglet = "stress";
@@ -365,7 +365,7 @@ window.addEventListener("hashchange", suivreAncre);
 function aller(cible) { if (location.hash !== "#" + cible) location.hash = cible; else afficherVue(cible); }
 
 function rendreVue(vue) {
-  ({ tableau: rendreTableau, simulation: rendreSimulation, analyse: rendreAnalyse, methodologie: rendreMethodologie, reglages: rendreReglages })[vue]();
+  ({ tableau: rendreTableau, simulation: rendreSimulation, analyse: rendreAnalyse, methodologie: rendreMethodologie, feuille: rendreFeuille, reglages: rendreReglages })[vue]();
 }
 function rendre() {
   appliquerTextes();

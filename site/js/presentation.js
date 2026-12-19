@@ -37,7 +37,8 @@ function contenuDiapos() {
       : `<p class="pres-sous">${t("pres.4.sans_lien")}</p>`}`,
     `<p class="pres-etape">5 / ${N_DIAPOS}</p><h2>${t("pres.5.titre")}</h2>
      <ul class="pres-liste"><li>${t("pres.5.a")}</li><li>${t("pres.5.b")}</li><li>${t("pres.5.c")}</li><li>${t("pres.5.d")}</li></ul>
-     <p class="pres-source">github.com/IsmaelAq/tresorerie-bitcoin-2027 · DEMARCHE.md</p>`,
+     <p class="pres-source">github.com/IsmaelAq/tresorerie-bitcoin-2027 · DEMARCHE.md</p>
+     <p><a class="pres-lien" href="#feuille">${t("pres.5.feuille")}</a></p>`,
   ];
 }
 function rendrePresentation() {

@@ -442,3 +442,63 @@ body.en-presentation { overflow: hidden; }
 @media print { .presentation, .btn.presenter { display: none !important; } }
 .pres-diapo h2 { color: #fff; }
 .etat { overflow-wrap: anywhere; }
+
+/* ---------- Feuille de route IA ---------- */
+.feuille { max-width: 980px; margin: 0 auto; }
+.feuille-tete { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
+.feuille-tete h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.02em; }
+.feuille .auteur { color: var(--gris); font-size: 13px; margin: 4px 0 0; }
+.feuille h2 { font-size: 20px; margin: 0 0 12px; }
+.feuille h3 { font-size: 15px; margin: 16px 0 8px; }
+.feuille-bloc { margin: 0 0 30px; }
+.these { background: var(--nuit); color: #fff; border-radius: var(--rayon); padding: 22px 26px; margin-bottom: 28px; }
+.these h2 { color: #7CC9C6; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 8px; }
+.these p { font-size: 19px; line-height: 1.5; margin: 0; }
+.faits { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin: 0; }
+.faits > div { background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 12px 14px; }
+.faits dt { font-weight: 650; color: var(--nuit); margin-bottom: 4px; }
+.faits dd { margin: 0; color: var(--encre-2); font-size: 14px; }
+.regles { list-style: none; counter-reset: r; padding: 0; margin: 0; display: grid; gap: 8px; }
+.regles li { counter-increment: r; display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px; background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 12px 14px; }
+.regles li::before { content: counter(r); grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; background: var(--turquoise-clair); color: var(--turquoise-fonce); display: grid; place-items: center; font: 600 13px var(--mono); }
+.regles b { color: var(--nuit); } .regles span { color: var(--encre-2); font-size: 14px; }
+.chantiers { display: grid; gap: 14px; margin-top: 16px; }
+.chantier { background: var(--carte); border: 1px solid var(--trait); border-left: 5px solid var(--nuit); border-radius: var(--rayon); padding: 16px 20px; scroll-margin-top: 90px; }
+.chantier.statut-livre { border-left-color: var(--turquoise); } .chantier.statut-propose { border-left-color: var(--orange); }
+.chantier header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.chantier header h3 { margin: 0; font-size: 17px; flex: 1; min-width: 200px; }
+.chantier .num { font: 600 13px var(--mono); color: var(--gris); }
+.badge-statut { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; padding: 4px 8px; border-radius: 4px; background: var(--fond); color: var(--nuit); border: 1px solid var(--trait-2); }
+.statut-livre .badge-statut { background: var(--turquoise-clair); color: var(--turquoise-fonce); border-color: transparent; }
+.statut-propose .badge-statut { background: #FBF3EA; color: var(--orange); border-color: transparent; }
+.chantier dl { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 14px; }
+.chantier dt { color: var(--gris); font-weight: 500; } .chantier dd { margin: 0; color: var(--encre); }
+.chantier footer { margin-top: 10px; font-size: 12px; color: var(--gris); }
+.pistes-modele { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.pistes-modele .carte h3 { margin-top: 0; } .pistes-modele p { font-size: 14px; margin: 0 0 8px; }
+.pistes-modele .limite { color: var(--orange); font-size: 13px; }
+.frise { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.frise li { background: var(--carte); border: 1px solid var(--trait); border-top: 4px solid var(--turquoise); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.frise .mois { font: 600 12px var(--mono); color: var(--turquoise-fonce); text-transform: uppercase; }
+.frise b { color: var(--nuit); font-size: 14px; } .frise span:last-child { color: var(--encre-2); }
+.preuve { background: var(--turquoise-clair); border-radius: var(--rayon); padding: 18px 22px; }
+.liens-preuve a { font-weight: 600; }
+.sources ol { font-size: 13px; padding-left: 1.4em; } .sources li { margin-bottom: 4px; overflow-wrap: anywhere; }
+.pres-lien { color: #7CC9C6; font-weight: 600; font-size: 18px; }
+@media (max-width: 900px) {
+  .pistes-modele { grid-template-columns: 1fr; }
+  .frise { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chantier dl { grid-template-columns: 1fr; } .chantier dt { margin-top: 6px; }
+  .feuille-tete { flex-direction: column; }
+}
+@media print {
+  body.impression-feuille main { display: block !important; padding: 0; }
+  body.impression-feuille #rapport, body.impression-feuille .vue:not(#vue-feuille), #feuille-pdf { display: none !important; }
+  body.impression-feuille .feuille { max-width: none; }
+  .feuille .chantier, .feuille .carte, .frise li, .regles li, .faits > div { break-inside: avoid; }
+  .these, .preuve, .chantier, .frise li { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .feuille-bloc h2 { break-after: avoid; }
+}
+.legende-statuts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--gris); }
+.legende-statuts i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.puce-livre { background: var(--turquoise); } .puce-stage { background: var(--nuit); } .puce-propose { background: var(--orange); }

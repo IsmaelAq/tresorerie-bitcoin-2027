@@ -140,6 +140,7 @@ scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 | Onglets d'analyse en tableaux | Un graphique par onglet (barres des stress, carte de chaleur, point bas par protection, courbes par allocation) ; tableaux repliés en mode Simplifié ; recalcul automatique si les hypothèses ont changé. |
 | Esthétique | Vue d'ensemble plus courte (graphique des fonds propres dans le bloc principal) ; position saisie en quantité + prix de revient moyen en Simplifié ; curseurs logarithmiques pour les montants ; « < 0,1 % » au lieu de « 0 % » ; identité visuelle. |
 | Tests d'interface hors CI | `tests_interface/` : la page réelle dans jsdom, ECharts réel, moteur réel en CPython ; lancés par GitHub Actions (parcours complet et premier affichage précalculé). |
+| Pas de vision d'ensemble | Onglet **Feuille de route IA** (FR/EN, version PDF) : six chantiers pour Melanion, règles de gouvernance, pistes de modèle, plan de stage mars–août 2027. |
 | Pas de récit | **Mode présentation** (bouton « Présenter », 5 écrans, flèches du clavier) et note de démarche [`DEMARCHE.md`](DEMARCHE.md). |
 
 Erreur trouvée en route : avec un patrimoine final négatif, le rendement annualisé des politiques valait NaN (JSON

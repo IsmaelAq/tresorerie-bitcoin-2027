@@ -54,7 +54,7 @@ try {
   w.eval(ec); echartsCharge = !!w.echarts;
 } catch (_) { echartsCharge = false; }
 
-const code = ["i18n.js", "methodologie.js", "graphiques.js", "presentation.js", "app.js"]
+const code = ["i18n.js", "methodologie.js", "graphiques.js", "feuille.js", "presentation.js", "app.js"]
   .map((f) => fs.readFileSync(path.join(SITE, "js", f), "utf8").replace('"use strict";', "")).join("\n;\n")
   + "\n;window.__test = { etat: () => etat, parametresMoteur, DEFAUTS, echelleCurseur, proba };";
 try { w.eval(code); } catch (e) { erreurs.push("chargement : " + e.stack); }
@@ -130,6 +130,12 @@ const T = () => w.__test;
   w.location.hash = "simulation"; await attendre(300);
   verifier(d.querySelector("#f-part_revenus_btc"), "simulation : champ « part des revenus liée au bitcoin »");
 
+  // Feuille de route IA
+  w.location.hash = "feuille"; await attendre(400);
+  verifier(d.querySelectorAll("#vue-feuille .chantier").length === 6, "feuille de route : six chantiers");
+  verifier(!echartsCharge || d.querySelector("#g-feuille svg"), "feuille de route : matrice valeur × faisabilité");
+  verifier(clesBrutes().length === 0, "feuille de route : aucune clé brute " + clesBrutes().join(" "));
+
   // Présentation
   w.location.hash = "presentation"; await attendre(300);
   const pres = d.getElementById("presentation");
@@ -142,11 +148,13 @@ const T = () => w.__test;
 
   // Anglais
   d.querySelector('[data-langue="en"]').click(); await attendre(300);
-  for (const h of ["tableau", "analyse/couverture", "simulation", "presentation"]) {
+  for (const h of ["tableau", "analyse/couverture", "simulation", "feuille", "presentation"]) {
     w.location.hash = h; await attendre(300);
     verifier(clesBrutes().length === 0, `EN ${h} : aucune clé brute ` + clesBrutes().join(" "));
   }
   verifier(/Present/.test(d.body.textContent), "EN : textes traduits");
+  w.location.hash = "feuille"; await attendre(300);
+  verifier(/AI roadmap for Melanion/.test(texte("vue-feuille")), "EN : feuille de route traduite");
 
   verifier(erreurs.length === 0, "aucune erreur JavaScript" + (erreurs.length ? " : " + erreurs.slice(0, 5).join(" | ") : ""));
   py.kill();
