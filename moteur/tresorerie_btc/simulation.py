@@ -150,7 +150,7 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
     sorties = {k: np.zeros((n, E)) for k in (
         "cours", "quantite", "valeur_venale", "cout", "compte_4752", "provision", "variation_provision",
         "resultat_cession", "resultat_options", "resultat_btc", "resultat_fiscal", "impot",
-        "resultat_net", "capitaux_propres", "couverture_differee", "tresorerie", "sous_minimum", "sous_seuil_liquide")}
+        "resultat_net", "capitaux_propres", "couverture_differee", "prime_nette", "hausse_abandonnee", "tresorerie", "sous_minimum", "sous_seuil_liquide")}
     tresorerie_apres_is = np.zeros((n, E))
 
     ouvrir_couverture(0)
@@ -162,6 +162,9 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             k = t // 12 - 1
             s = cours[:, t]
             resultat_options = q_couverts * (cv.flux_echeance(cours_ouverture, s) - prime_rel * cours_ouverture)
+            sorties["prime_nette"][:, k] = prime_rel * q_couverts * cours_ouverture
+            sorties["hausse_abandonnee"][:, k] = q_couverts * np.maximum(s - cv.k_call * cours_ouverture, 0.0) \
+                if cv.strategie != "aucune" else 0.0
             if p.comptabilite_couverture:
                 couverture_differee += resultat_options
                 options_compta = liberation.copy()

@@ -4,7 +4,12 @@ Simulateur de trésorerie bitcoin d'une société française face aux règles de
 règlement ANC 2026-01 (crypto-actifs au PCG), RG AMF art. 317-2 et 317-3 (fonds propres
 d'une société de gestion), et une question fiscale traitée comme une hypothèse réglable.
 
-> Travail en cours : le moteur de calcul est prêt et testé ; l'interface web (Pyodide) suit.
+**Site : https://ismaelaq.github.io/tresorerie-bitcoin-2027/** — le moteur Python tourne dans le
+navigateur (Pyodide) : aucun serveur, aucune donnée envoyée.
+
+Quatre écrans : paramètres de la société et du bitcoin, scénarios de cours (historique rééchantillonné
+ou modèle à sauts), résultats (provisions, impôt, ventes forcées, fonds propres face au minimum AMF,
+lecture A contre lecture B), protections (collar, calls couverts, avec ou sans comptabilité de couverture).
 
 ## Ce que disent les textes (vérifiés le 19/12/2026)
 
@@ -35,7 +40,26 @@ moteur/tresorerie_btc/
   options.py     Black-Scholes, collar et calls couverts
   scenarios.py   rééchantillonnage par blocs de l'historique, modèle à sauts de Merton
   simulation.py  simulation vectorisée sur plusieurs exercices, synthèse
+  interface.py   point d'entrée JSON pour le site
+site/            interface web (HTML, CSS, JavaScript sans dépendance, graphiques SVG)
+scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 ```
+
+## Hypothèses de modélisation
+
+- Calendrier mensuel ; clôtures au 31/12 ; solde de l'IS payé en mai (acomptes ignorés).
+- Le résultat hors bitcoin est encaissé par douzièmes ; pas de dividende.
+- Sous la trésorerie minimale choisie, le simulateur vend juste assez de bitcoin (vente forcée).
+- Options d'un an, ouvertes à chaque clôture, réglées en euros, primes par Black-Scholes.
+- Comptabilité de couverture (option) : résultat des options différé au bilan, imputé sur la provision,
+  libéré à la cession. Sans elle, il passe en résultat à l'échéance.
+- IS : taux normal réglable, taux réduit PME en option, report des déficits (1 M€ + 50 %).
+- L'historique rééchantillonné hérite de la tendance passée du bitcoin.
+
+## Déploiement
+
+Le workflow `Site` lance les tests, télécharge l'historique, assemble `site/` et le moteur, puis publie
+sur GitHub Pages (chaque push sur `main` et chaque lundi).
 
 ```bash
 pip install numpy pytest

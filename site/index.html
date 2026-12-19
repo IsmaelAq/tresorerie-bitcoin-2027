@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trésorerie bitcoin 2027 · simulateur ANC 2026-01 et RG AMF</title>
+<meta name="description" content="Simulateur de trésorerie bitcoin d'une société de gestion française face au règlement ANC 2026-01 et aux règles de fonds propres de l'AMF. Calcul en Python dans le navigateur.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="barre">
+  <div class="marque"><b>Trésorerie bitcoin 2027</b><span>Simulateur ANC 2026-01 · RG AMF</span></div>
+  <nav role="tablist" aria-label="Étapes">
+    <button role="tab" id="onglet-parametres" aria-controls="parametres" aria-selected="true">1 Paramètres</button>
+    <button role="tab" id="onglet-scenarios" aria-controls="scenarios" aria-selected="false" tabindex="-1">2 Scénarios</button>
+    <button role="tab" id="onglet-resultats" aria-controls="resultats" aria-selected="false" tabindex="-1">3 Résultats</button>
+    <button role="tab" id="onglet-protections" aria-controls="protections" aria-selected="false" tabindex="-1">4 Protections</button>
+  </nav>
+</header>
+
+<main>
+<p id="etat" class="etat" role="status" aria-live="polite">Chargement du moteur Python (Pyodide)…</p>
+
+<!-- 1 · PARAMÈTRES -->
+<section role="tabpanel" id="parametres" aria-labelledby="onglet-parametres">
+  <div class="col-large">
+    <div>
+      <h1>Votre société et votre bitcoin</h1>
+      <p class="intro">Exemple chargé : une société de gestion qui détient du bitcoin en trésorerie. Tout est modifiable. Les hypothèses fiscales ne sont pas tranchées par la doctrine.</p>
+    </div>
+    <div class="grille-2">
+      <fieldset>
+        <legend>Société</legend>
+        <label class="champ">Trésorerie en euros<input type="number" id="tresorerie_eur" value="600000" step="10000" min="0"></label>
+        <label class="champ">Capitaux propres à l'ouverture<input type="number" id="capitaux_propres" value="2500000" step="10000"><small>Comptes sociaux, bitcoin compris au coût</small></label>
+        <label class="champ">Frais généraux annuels<input type="number" id="frais_generaux" value="1600000" step="10000" min="0"></label>
+        <label class="champ">Encours gérés<input type="number" id="encours_geres" value="400000000" step="1000000" min="0"></label>
+        <label class="champ">Résultat annuel hors bitcoin, avant IS<input type="number" id="resultat_hors_btc" value="300000" step="10000"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Bitcoin</legend>
+        <div class="tableau" style="border-radius:8px">
+          <table class="lots">
+            <caption class="aide" style="padding:8px 12px">Achats, du plus ancien au plus récent</caption>
+            <thead><tr><th scope="col">Bitcoins</th><th scope="col">Prix unitaire (€)</th><th scope="col"><span class="aide">Retirer</span></th></tr></thead>
+            <tbody id="lots"></tbody>
+          </table>
+        </div>
+        <button type="button" class="btn secondaire petit" id="ajouter-lot">Ajouter un achat</button>
+        <label class="champ">Cours de départ, au 31/12/2026<input type="number" id="cours_depart" value="85000" step="500" min="1"><small id="aide-cours">Cours BTC/EUR à saisir</small></label>
+        <label class="champ">Méthode de coût (art. 619-15)<select id="methode"><option value="CUMP">Coût moyen pondéré (CUMP)</option><option value="FIFO">Premier entré, premier sorti (FIFO)</option></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>Règles</legend>
+        <label class="champ">Taux normal d'IS<input type="number" id="taux_is" value="25" step="0.5" min="0" max="50"><small>En %</small></label>
+        <label class="choix"><input type="checkbox" id="taux_reduit_pme"> Taux réduit PME (15 % jusqu'à 42 500 €)</label>
+        <label class="champ">Trésorerie minimale à garder<input type="number" id="tresorerie_minimum" value="0" step="10000" min="0"><small>Sous ce seuil, le simulateur vend du bitcoin</small></label>
+        <label class="champ">Frais de cession<input type="number" id="frais_cession" value="0.2" step="0.05" min="0"><small>En % du produit</small></label>
+      </fieldset>
+      <fieldset class="hypothese">
+        <legend>Hypothèses fiscales (non tranchées)</legend>
+        <span style="font-weight:500">Gains latents (compte 4752)</span>
+        <label class="choix"><input type="radio" name="lecture" value="A" checked> A · Non imposés, lecture du texte</label>
+        <label class="choix"><input type="radio" name="lecture" value="B"> B · Imposés, lecture prudente</label>
+        <span style="font-weight:500">Provision pour perte latente</span>
+        <label class="choix"><input type="checkbox" id="provision_deductible"> Déductible du résultat fiscal</label>
+        <small class="aide">En lecture B, la variation de valeur vénale est imposée chaque année, gains comme pertes.</small>
+      </fieldset>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn" id="vers-scenarios">Générer les scénarios</button>
+      <button type="button" class="btn secondaire" id="ouvrir-yadan">Voir l'exemple des 3 BTC</button>
+    </div>
+  </div>
+  <aside class="col-etroite">
+    <div class="sombre">
+      <span class="etiquette">Minimum AMF calculé</span>
+      <span class="gros" id="minimum-amf">…</span>
+      <p id="minimum-detail">Le plus élevé de : 125 000 € + 0,02 % des encours au-delà de 250 M€, et le quart des frais généraux.</p>
+      <div class="ligne"><span>Seuil 130 % (art. 317-3)</span><span id="seuil-amf" style="font-family:var(--mono)">…</span></div>
+    </div>
+    <div class="carte texte">
+      <h2>Ce que dit le texte</h2>
+      <p><b>Art. 619-12 PCG.</b> Bitcoin évalué à sa valeur vénale à chaque clôture. Écart au bilan : 4742 à l'actif pour une perte, 4752 au passif pour un gain. Provision si perte latente.</p>
+      <p><b>Conséquence.</b> Le gain latent n'entre pas dans le résultat. La perte latente, si.</p>
+      <p><b>Pas de choix 2026 ou 2027.</b> Ce mécanisme existait déjà pour les « jetons » : l'application anticipée ne change pas les chiffres.</p>
+      <p><b>Art. 619-10.</b> Les frais d'acquisition vont en charges.</p>
+      <a href="https://www.anc.gouv.fr/files/anc/files/1_Normes_fran%C3%A7aises/Reglements/2026/2026%20homologu%C3%A9/REGLT_2026_01_JO-site.pdf">Lire le règlement ANC 2026-01</a>
+    </div>
+    <p class="aide" style="margin:0">Valeurs d'exemple. Données publiques ou synthétiques uniquement.</p>
+  </aside>
+</section>
+
+<!-- 2 · SCÉNARIOS -->
+<section role="tabpanel" id="scenarios" aria-labelledby="onglet-scenarios" hidden>
+  <aside class="col-etroite">
+    <h1>Trajectoires du bitcoin</h1>
+    <fieldset>
+      <legend>Modèle</legend>
+      <label class="choix"><input type="radio" name="modele" value="historique" id="modele-historique"> Rééchantillonnage de l'historique par blocs</label>
+      <label class="choix"><input type="radio" name="modele" value="sauts" id="modele-sauts" checked> Modèle à sauts (Merton)</label>
+      <div id="reglages-historique" hidden>
+        <label class="champ">Longueur des blocs<select id="mois_par_bloc"><option value="1">1 mois</option><option value="3" selected>3 mois</option><option value="6">6 mois</option></select></label>
+        <p class="aide" id="info-historique" style="margin:8px 0 0"></p>
+      </div>
+      <div id="reglages-sauts">
+        <div class="deux">
+          <label class="champ">Rendement annuel espéré<input type="number" id="derive" value="0" step="5"><small>En %</small></label>
+          <label class="champ">Volatilité annuelle<input type="number" id="volatilite" value="50" step="5" min="1"><small>En %, hors sauts</small></label>
+          <label class="champ">Sauts par an<input type="number" id="intensite_sauts" value="2" step="0.5" min="0"></label>
+          <label class="champ">Saut moyen<input type="number" id="moyenne_saut" value="-10" step="1"><small>En %</small></label>
+        </div>
+        <label class="champ">Dispersion des sauts<input type="number" id="ecart_saut" value="15" step="1" min="0"><small>En %</small></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Simulation</legend>
+      <label class="champ">Nombre de trajectoires<input type="number" id="n_trajectoires" value="5000" step="1000" min="100" max="20000"></label>
+      <label class="champ">Exercices simulés<select id="n_exercices"><option value="1">2027</option><option value="2">2027 et 2028</option><option value="3" selected>2027 à 2029</option><option value="5">2027 à 2031</option></select></label>
+      <label class="champ">Graine aléatoire<input type="number" id="graine" value="2027" step="1"></label>
+    </fieldset>
+    <button type="button" class="btn lancer" disabled>Lancer la simulation</button>
+    <span class="aide">Calcul en Python dans votre navigateur (Pyodide). Rien n'est envoyé.</span>
+  </aside>
+  <div class="col-large">
+    <div class="carte graphique">
+      <div class="titre"><span style="font-weight:600">Cours du bitcoin, en euros</span><span>Bandes : 5–95 % et 25–75 % · ligne : médiane</span></div>
+      <div id="graphe-cours"><p class="vide">Lancez la simulation pour voir l'éventail des trajectoires.</p></div>
+    </div>
+    <div class="tableau">
+      <table>
+        <caption>Cours aux clôtures (quantiles)</caption>
+        <thead><tr><th scope="col">Clôture</th><th scope="col">5 %</th><th scope="col">25 %</th><th scope="col">Médiane</th><th scope="col">75 %</th><th scope="col">95 %</th></tr></thead>
+        <tbody id="table-cours"><tr><td colspan="6" class="texte-cell vide">—</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- 3 · RÉSULTATS -->
+<section role="tabpanel" id="resultats" aria-labelledby="onglet-resultats" hidden>
+  <div class="pleine">
+    <div class="entete-section">
+      <div>
+        <h1>Ce que la règle fait à vos comptes</h1>
+        <p class="intro" id="sous-titre-resultats">Lancez la simulation pour remplir cet écran.</p>
+      </div>
+      <div class="segment" role="group" aria-label="Lecture fiscale affichée">
+        <button type="button" data-lecture="A" aria-pressed="true">A · Lecture du texte</button>
+        <button type="button" data-lecture="B" aria-pressed="false">B · Lecture prudente</button>
+      </div>
+    </div>
+    <div class="grille-4">
+      <div class="tuile sombre"><span class="etiquette">Fonds propres sous le minimum AMF</span><span class="valeur" id="k-minimum">—</span><span class="note">des trajectoires, au moins une clôture</span></div>
+      <div class="tuile"><span class="etiquette">Trésorerie sous le seuil de 130 %</span><span class="valeur" id="k-seuil">—</span><span class="note">art. 317-3 : fonds propres non placés en actifs liquides</span></div>
+      <div class="tuile"><span class="etiquette">Vente forcée de bitcoin</span><span class="valeur" id="k-vente">—</span><span class="note" id="k-vente-note">pour payer l'IS ou les options</span></div>
+      <div class="tuile"><span class="etiquette">Provision maximale, médiane</span><span class="valeur" id="k-provision">—</span><span class="note" id="k-provision-note">dotation sur perte latente</span></div>
+    </div>
+    <div class="grille-2">
+      <div class="carte graphique">
+        <div class="titre"><span style="font-weight:600">Effet du bitcoin sur le résultat</span>
+          <label class="aide">Exercice <select id="annee-histo" style="width:auto;min-height:36px;padding:4px 8px"></select></label></div>
+        <div id="graphe-histo"><p class="vide">—</p></div>
+        <p class="aide" id="histo-note" style="margin:8px 0 0"></p>
+      </div>
+      <div class="carte graphique">
+        <div class="titre"><span style="font-weight:600">Capitaux propres et minimum AMF</span><span>médiane, 5–95 %</span></div>
+        <div id="graphe-capitaux"><p class="vide">—</p></div>
+      </div>
+    </div>
+    <div class="tableau">
+      <table>
+        <caption>Lecture du texte contre lecture prudente</caption>
+        <thead><tr><th scope="col">Indicateur</th><th scope="col">A · texte</th><th scope="col">B · prudente</th><th scope="col">Écart</th></tr></thead>
+        <tbody id="table-comparaison"><tr><td colspan="4" class="texte-cell vide">—</td></tr></tbody>
+      </table>
+    </div>
+    <p class="aide" style="margin:0">La lecture B n'est pas une doctrine officielle : c'est le scénario défavorable que certains cabinets évoquent. Les deux lectures utilisent les mêmes trajectoires.</p>
+  </div>
+</section>
+
+<!-- 4 · PROTECTIONS -->
+<section role="tabpanel" id="protections" aria-labelledby="onglet-protections" hidden>
+  <aside class="col-etroite">
+    <h1>Protéger la trésorerie</h1>
+    <p class="intro">Options d'un an sur une partie du bitcoin, ouvertes à chaque clôture, évaluées sur les mêmes trajectoires. Primes calculées par Black-Scholes.</p>
+    <fieldset>
+      <legend>Stratégie</legend>
+      <label class="choix"><input type="radio" name="strategie" value="aucune"> Aucune</label>
+      <label class="choix"><input type="radio" name="strategie" value="collar" checked> Collar : put acheté, call vendu</label>
+      <label class="choix"><input type="radio" name="strategie" value="calls"> Calls couverts vendus</label>
+      <label class="champ">Part du bitcoin couverte<input type="number" id="part" value="50" step="5" min="0" max="100"><small>En %</small></label>
+      <div class="deux">
+        <label class="champ">Prix d'exercice du put<input type="number" id="k_put" value="80" step="5" min="1"><small>En % du cours</small></label>
+        <label class="champ">Prix d'exercice du call<input type="number" id="k_call" value="130" step="5" min="1"><small>En % du cours</small></label>
+        <label class="champ">Volatilité implicite<input type="number" id="vol_implicite" value="55" step="5" min="1"><small>En %</small></label>
+        <label class="champ">Taux sans risque<input type="number" id="taux_options" value="2" step="0.25"><small>En %</small></label>
+      </div>
+      <label class="choix"><input type="checkbox" id="comptabilite_couverture"> Comptabilité de couverture (art. 628-6 et 628-11)</label>
+      <label class="choix"><input type="checkbox" id="appliquer_resultats"> Appliquer cette stratégie aux résultats de l'écran 3</label>
+      <small class="aide">Sans elle, une perte sur call vendu passe en résultat alors que le gain du bitcoin couvert reste au 4752.</small>
+    </fieldset>
+    <button type="button" class="btn lancer" disabled>Comparer avec et sans protection</button>
+  </aside>
+  <div class="col-large">
+    <div class="carte graphique">
+      <div class="titre"><span style="font-weight:600">Valeur à l'échéance d'un bitcoin couvert</span><span id="prime-texte"></span></div>
+      <div id="graphe-profil"></div>
+    </div>
+    <div class="tableau">
+      <table>
+        <caption>Effet sur les risques de l'écran 3</caption>
+        <thead><tr><th scope="col">Indicateur</th><th scope="col">Sans</th><th scope="col">Collar</th><th scope="col">Calls couverts</th></tr></thead>
+        <tbody id="table-protections"><tr><td colspan="4" class="texte-cell vide">—</td></tr></tbody>
+      </table>
+    </div>
+    <div class="carte texte">
+      <p><b>Traitement comptable retenu.</b> Dérivés sur crypto-actifs : art. 619-20, qui renvoie aux art. 628-1 à 628-18. Avec la comptabilité de couverture, le résultat des options reste au bilan tant que le bitcoin couvert est détenu ; il réduit la provision et passe en résultat à la cession.</p>
+      <p style="margin:0"><b>Limite.</b> Options réglées en euros à l'échéance : un call vendu dans un marché en forte hausse coûte de la trésorerie et peut forcer une vente.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<dialog id="yadan" aria-labelledby="yadan-titre">
+  <div class="contenu">
+    <div class="entete-section">
+      <div>
+        <h1 id="yadan-titre" style="font-size:26px">Exemple des 3 BTC</h1>
+        <p class="intro">2 BTC achetés à 55 000 € (220 € de frais), 1 BTC à 62 000 € (124 € de frais), cours de 61 500 € au 31/12/2027. Exemple publié par Fiduciaire Yadan.</p>
+      </div>
+      <button type="button" class="btn secondaire petit" id="fermer-yadan">Fermer</button>
+    </div>
+    <div class="grille-2" id="yadan-contenu"></div>
+  </div>
+</dialog>
+
+<p class="pied">Code source et tests : <a href="https://github.com/IsmaelAq/tresorerie-bitcoin-2027">github.com/IsmaelAq/tresorerie-bitcoin-2027</a>. Textes vérifiés le 19/12/2026. Ce simulateur n'est ni un conseil fiscal ni un conseil en investissement. <span id="source-donnees"></span></p>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.29.5/full/pyodide.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

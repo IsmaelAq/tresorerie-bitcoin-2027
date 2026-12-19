@@ -1,0 +1,53 @@
+name: Site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"   # chaque lundi : historique BTC/EUR mis à jour
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  construire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tests du moteur
+        run: |
+          pip install numpy pytest
+          pytest -q
+      - name: Historique BTC/EUR (Bitstamp)
+        continue-on-error: true
+        run: python scripts/telecharger_historique.py
+      - name: Assemblage du site
+        run: |
+          mkdir -p _site/py
+          cp -r site/. _site/
+          cp -r moteur/tresorerie_btc _site/py/
+          find _site -name "__pycache__" -prune -exec rm -rf {} +
+          touch _site/.nojekyll
+          ls -R _site | head -40
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deployer:
+    needs: construire
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - id: deploiement
+        uses: actions/deploy-pages@v4
