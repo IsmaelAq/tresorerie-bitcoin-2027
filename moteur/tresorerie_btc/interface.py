@@ -14,7 +14,7 @@ from .analyses import (comparer_politiques, decomposition_couverture, journal_ex
 from .comptes import Registre
 from .options import STRATEGIES, Couverture
 from .scenarios import modele_sauts, reechantillonnage, rendements_log, trajectoires
-from .simulation import Parametres, mois_necessaires, simuler, situation_initiale, synthese
+from .simulation import Parametres, exigence_parametres, mois_necessaires, simuler, situation_initiale, synthese
 from .stress import SCENARIOS, matrice_sensibilite, scenarios_stress, trajectoire_choc
 
 _historique = None
@@ -282,3 +282,34 @@ def politiques(params_json: str) -> str:
     d = json.loads(params_json)
     p = _parametres(d)
     return json.dumps(comparer_politiques(p, _cours(d, p)))
+
+
+def apercu(params_json: str) -> str:
+    """Aperçu instantané pour l'interface (curseurs) : mêmes paramètres et même moteur, sur au plus
+    1 000 trajectoires, plus le stress inversé et un choc choisi. Aucune formule propre à l'aperçu."""
+    d = json.loads(params_json)
+    p = _parametres(d)
+    s0 = float(d["cours_depart"])
+    cours = _cours_reduits(d, p, n_max=1000)
+    r = simuler(p, cours)
+    ex = exigence_parametres(p)
+    forcees = r["ventes_impot"] + r["ventes_options"] + r["ventes_exploitation"]
+    marge_min = r["marge_reglementaire"].min(axis=1)
+    choc = float(d.get("choc_direct", -0.5))
+    chocs = {"direct": choc, "severe": SCENARIOS["severe"], "krach_reprise": SCENARIOS["krach_reprise"], "extreme": SCENARIOS["extreme"]}
+    return json.dumps({
+        "n_trajectoires": int(cours.shape[0]),
+        "minimum_amf": ex["minimum"],
+        "seuil_liquide": ex["seuil_placement"],
+        "proba_sous_minimum": float(r["sous_minimum"].any(axis=1).mean()),
+        "marge_mediane_fin": float(np.median(r["marge_reglementaire"][:, -1])),
+        "marge_min_p5": float(np.percentile(marge_min, 5)),
+        "proba_vente_forcee": float((forcees > 0).mean()),
+        "drawdown_p95": float(np.percentile(r["drawdown_tresorerie"], 95)),
+        "drawdown_median": float(np.median(r["drawdown_tresorerie"])),
+        "fonds_propres": _quantiles(np.concatenate([np.full((cours.shape[0], 1), p.capitaux_propres - p.deductions_prudentielles),
+                                                    r["fonds_propres_reglementaires"]], axis=1)),
+        "stress": scenarios_stress(p, s0, chocs),
+        "inverse": stress_inverse(p, s0, precision=0.005)["seuils"],
+        "situation_initiale": situation_initiale(p, s0),
+    })

@@ -547,6 +547,45 @@ Object.assign(TEXTES.en, {
   "meth.def.simplification": "technical approximation that simplifies the calculation.",
 });
 
+Object.assign(TEXTES.fr, {
+  "hero.resiste": "Vos fonds propres restent au-dessus du minimum AMF, même si le bitcoin perd 99 % en un an.",
+  "hero.seuil": "Vos fonds propres passent sous le minimum AMF si le bitcoin chute de {c} en un an (cours de {p}).",
+  "hero.apercu": "Aperçu en direct · {n} trajectoires · relancez pour le calcul complet",
+  "hero.complet": "Calcul complet · {n} trajectoires · {e} exercices",
+  "hero.aucun": "Aucun", "hero.l.seuil": "Baisse du bitcoin qui fait passer sous le minimum",
+  "hero.l.pmin": "Probabilité de passer sous le minimum en {e} ans", "hero.l.pvente": "Probabilité de devoir vendre du bitcoin",
+  "hero.stress": "Pire scénario testé : {s}, avec une marge de {m} sur le minimum AMF.",
+  "hero.sens": "Jusqu'à {a} de la trésorerie en bitcoin, le minimum AMF tient même après une baisse de {c}.",
+  "hero.sens_aucune": "Aucune allocation testée ne résiste à une baisse de {c} : la marge devient négative.",
+  "hero.liq": "Vente forcée : {a} des trajectoires en lecture A, {b} en lecture B. Trésorerie médiane : {m} mois de frais.",
+  "hero.couv": "Meilleure protection du point bas : {s}, avec une marge au 5e centile de {m} contre {z} sans couverture.",
+  "hero.couv_aucune": "Aucune stratégie ne fait mieux que l'absence de couverture sur le point bas (marge au 5e centile : {m}).",
+  "hero.pol": "Politique actuelle ({a} en bitcoin) : rendement médian de {r} par an, variation au 5e centile de {p}.",
+  "tb.choc_question": "Et si le bitcoin variait de… en 2027 ?",
+  "tb.d.cours": "Cours à la clôture", "tb.d.marge": "Marge sur le minimum", "tb.d.ventes": "{q} BTC à vendre", "tb.d.sans_vente": "aucune vente nécessaire",
+  "tb.marge_txt2": "médiane à la dernière clôture", "tb.k.point_bas": "Point bas de la marge (5e centile)", "tb.point_bas_txt": "1 trajectoire sur 20 descend plus bas",
+  "tb.pistes_note_ancien": "Pistes du dernier calcul complet. Relancez pour les mettre à jour. Ce ne sont pas des recommandations.",
+});
+Object.assign(TEXTES.en, {
+  "hero.resiste": "Your own funds stay above the AMF minimum, even if Bitcoin loses 99% in a year.",
+  "hero.seuil": "Your own funds fall below the AMF minimum if Bitcoin drops {c} in a year (price {p}).",
+  "hero.apercu": "Live preview · {n} paths · run again for the full calculation",
+  "hero.complet": "Full calculation · {n} paths · {e} years",
+  "hero.aucun": "None", "hero.l.seuil": "Bitcoin fall that breaches the minimum",
+  "hero.l.pmin": "Probability of breaching the minimum over {e} years", "hero.l.pvente": "Probability of having to sell Bitcoin",
+  "hero.stress": "Worst scenario tested: {s}, with {m} of headroom over the AMF minimum.",
+  "hero.sens": "Up to {a} of treasury in Bitcoin, the AMF minimum holds even after a {c} fall.",
+  "hero.sens_aucune": "No allocation tested withstands a {c} fall: headroom turns negative.",
+  "hero.liq": "Forced sale: {a} of paths under reading A, {b} under reading B. Median cash: {m} months of overheads.",
+  "hero.couv": "Best protection of the low point: {s}, with 5th-percentile headroom of {m} versus {z} unhedged.",
+  "hero.couv_aucune": "No strategy beats no hedge on the low point (5th-percentile headroom: {m}).",
+  "hero.pol": "Current policy ({a} in Bitcoin): median return {r} a year, 5th-percentile change {p}.",
+  "tb.choc_question": "What if Bitcoin moved by… in 2027?",
+  "tb.d.cours": "Price at year-end", "tb.d.marge": "Headroom over the minimum", "tb.d.ventes": "{q} BTC to sell", "tb.d.sans_vente": "no sale needed",
+  "tb.marge_txt2": "median at the last year-end", "tb.k.point_bas": "Headroom low point (5th percentile)", "tb.point_bas_txt": "1 path in 20 goes lower",
+  "tb.pistes_note_ancien": "Leads from the last full calculation. Run again to update them. They are not recommendations.",
+});
+
 let LANGUE = "fr";
 function t(cle, vars) {
   let s = (TEXTES[LANGUE] && TEXTES[LANGUE][cle]) ?? TEXTES.fr[cle] ?? cle;

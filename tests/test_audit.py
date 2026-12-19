@@ -296,3 +296,17 @@ def test_krach_avec_reprise_vend_plus_que_la_baisse_lineaire():
     assert st["krach"]["cours_final"] == pytest.approx(st["lineaire"]["cours_final"])
     assert st["krach"]["btc_vendus"] > st["lineaire"]["btc_vendus"]
     assert st["krach"]["marge_reglementaire"] < st["lineaire"]["marge_reglementaire"]
+
+
+def test_apercu_coherent_avec_le_calcul_complet():
+    d = _params_json()
+    d["couverture"] = {"strategie": "aucune"}
+    d["choc_direct"] = -0.4
+    a = json.loads(interface.apercu(json.dumps(d)))
+    assert a["n_trajectoires"] == 300
+    assert a["minimum_amf"] == pytest.approx(400_000)
+    p = Parametres(**EXEMPLE)
+    direct = scenarios_stress(p, COURS, {"x": -0.4})["x"]
+    assert a["stress"]["direct"]["marge_reglementaire"] == pytest.approx(direct["marge_reglementaire"])
+    assert a["inverse"]["minimum"]["baisse"] is None
+    assert len(a["fonds_propres"]["50"]) == 4

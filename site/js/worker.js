@@ -27,7 +27,7 @@ async function demarrer() {
 }
 const pret = demarrer().catch((e) => self.postMessage({ type: "echec", message: String(e && e.message || e) }));
 
-const FONCTIONS = ["lancer", "stress", "sensibilite", "evaluer_exigence", "exemple_yadan", "primes", "journal", "inverse", "optimiser", "politiques"];
+const FONCTIONS = ["lancer", "stress", "sensibilite", "evaluer_exigence", "exemple_yadan", "primes", "journal", "inverse", "optimiser", "politiques", "apercu"];
 self.onmessage = async (ev) => {
   const { id, fonction, parametres } = ev.data;
   await pret;

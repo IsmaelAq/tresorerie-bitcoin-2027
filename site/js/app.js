@@ -72,7 +72,7 @@ const PAR_ID = Object.fromEntries(SCHEMA.map((f) => [f.id, f]));
 const DEFAUTS = Object.fromEntries(SCHEMA.filter((f) => f.type !== "lots").map((f) => [f.id, f.def]));
 DEFAUTS.lots = [[25, 60000], [15, 110000]];
 DEFAUTS.choc_perso = -50;
-Object.assign(DEFAUTS, { opt_contrainte: "proba_sous_minimum", opt_limite: 5, opt_cout: "economique", choc_journal: -50 });
+Object.assign(DEFAUTS, { choc_direct: -50, opt_contrainte: "proba_sous_minimum", opt_limite: 5, opt_cout: "economique", choc_journal: -50 });
 
 const prefs = stock.lire(CLES.prefs, {});
 const etat = {
@@ -97,7 +97,7 @@ const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<
 let worker = null, prochainId = 1;
 const attentes = new Map();
 function demarrerMoteur() {
-  worker = new Worker("js/worker.js?v=10");
+  worker = new Worker("js/worker.js?v=11");
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === "etat") afficherEtat(t(m.cle));
@@ -192,7 +192,7 @@ function majExigence() {
 
 /* ---------- Champs ---------- */
 function libelle(f) { return t("p." + f.id); }
-function champ(f) {
+function champ(f, opts = {}) {
   const p = etat.params;
   if (f.si && !f.si(p)) return null;
   if (f.type === "lots") return champLots();
@@ -210,15 +210,29 @@ function champ(f) {
   const l = document.createElement("label");
   l.className = "champ";
   const unite = f.type === "pct" ? " (%)" : "";
-  let html = `<span>${echapper(libelle(f))}${libelle(f).includes("%") ? "" : unite}</span>`;
+  const aide = f.aideDyn === "cours" ? aideCours() : f.aide ? t(`p.${f.id}.aide`) : "";
+  let html = `<span class="libelle">${echapper(libelle(f))}${libelle(f).includes("%") ? "" : unite}${aide ? `<span class="info" tabindex="0" role="note" aria-label="${echapper(aide)}" data-tip="${echapper(aide)}">i</span>` : ""}</span>`;
+  const borne = opts.curseur && CURSEURS[f.id];
+  if (f.type === "eur") {
+    html += `<span class="montant"><input type="text" id="${id}" inputmode="decimal" autocomplete="off" spellcheck="false"><span class="unite">€</span></span>`;
+    if (borne) html += `<input type="range" class="curseur" min="${borne[0]}" max="${Math.max(borne[1], Number(p[f.id]) || 0)}" step="${borne[2]}" aria-label="${echapper(libelle(f))}">`;
+    if (aide) html += `<small class="aide-texte">${echapper(aide)}</small>`;
+    l.innerHTML = html;
+    const e = l.querySelector("input[type=text]"), c = l.querySelector("input[type=range]");
+    e.value = montantTexte(p[f.id]);
+    if (c) c.value = p[f.id];
+    e.addEventListener("input", () => { const v = lireMontant(e.value); if (!isNaN(v)) { if (c) c.value = v; changer(f, v); } else if (e.value.trim() === "") changer(f, ""); });
+    e.addEventListener("blur", () => { e.value = montantTexte(p[f.id]); });
+    if (c) c.addEventListener("input", () => { const v = Number(c.value); e.value = montantTexte(v); changer(f, v); });
+    return l;
+  }
   if (f.type === "select") {
     html += `<select id="${id}">${f.options.map((o) => `<option value="${o}">${echapper(t(`p.${f.id}.${o}`))}</option>`).join("")}</select>`;
   } else {
     const attrs = [f.min != null ? `min="${f.min}"` : "", f.max != null ? `max="${f.max}"` : "", `step="${f.pas ?? (f.type === "eur" ? 1000 : 1)}"`].join(" ");
     html += `<input type="number" id="${id}" ${attrs} inputmode="decimal">`;
   }
-  const aide = f.aideDyn === "cours" ? aideCours() : f.aide ? t(`p.${f.id}.aide`) : "";
-  if (aide) html += `<small>${echapper(aide)}</small>`;
+  if (aide) html += `<small class="aide-texte">${echapper(aide)}</small>`;
   l.innerHTML = html;
   const e = l.querySelector("select, input");
   e.value = p[f.id];
@@ -241,11 +255,12 @@ function champLots() {
   lots.forEach((lot, i) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td><input type="number" min="0" step="0.01" aria-label="${t("p.lots.quantite")} ${i + 1}" value="${lot[0]}"></td>
-      <td><input type="number" min="1" step="100" aria-label="${t("p.lots.prix")} ${i + 1}" value="${lot[1]}"></td>
+      <td><span class="montant"><input type="text" inputmode="decimal" aria-label="${t("p.lots.prix")} ${i + 1}" value="${montantTexte(lot[1])}"><span class="unite">€</span></span></td>
       <td><button type="button" class="retirer" aria-label="${t("p.lots.retirer")} ${i + 1}">✕</button></td>`;
     const [iq, ip] = tr.querySelectorAll("input");
     iq.addEventListener("input", () => { lots[i][0] = Number(iq.value); apresChangement(false); });
-    ip.addEventListener("input", () => { lots[i][1] = Number(ip.value); apresChangement(false); });
+    ip.addEventListener("input", () => { const v = lireMontant(ip.value); if (!isNaN(v)) { lots[i][1] = v; apresChangement(false); } });
+    ip.addEventListener("blur", () => { ip.value = montantTexte(lots[i][1]); });
     tr.querySelector("button").addEventListener("click", () => { if (lots.length > 1) { lots.splice(i, 1); apresChangement(true); } });
     tbody.appendChild(tr);
   });
@@ -266,6 +281,7 @@ function apresChangement(recharger, f) {
   if (recharger) { rendreVue(etat.vue); return; }
   majInfosVives(); majSituation();
   if (f && f.cat === "couverture") majProfil();
+  planifierApercu();
 }
 
 /* ---------- Infos vives (panneau latéral) ---------- */
@@ -444,6 +460,7 @@ async function lancerTout(auto = false) {
     setTimeout(() => { if (!etat.calcul) afficherEtat(""); }, 4000);
     etat.modifie = false;
     if (!auto && etat.vue === "simulation") aller("tableau"); else rendreVue(etat.vue);
+    setTimeout(() => planifierApercu(true), 0);
   } catch (e) {
     afficherEtat(t("etat.erreur") + e.message, true);
   } finally {
@@ -526,62 +543,50 @@ function rendreTableau() {
       <div class="pied-panneau"><p class="signal-modifie" ${etat.modifie ? "" : "hidden"}>${t("tb.modifie")}</p><div id="lancer-tableau"></div>
       <a href="#simulation" class="lien-fleche">${t("tb.tous_parametres")}</a></div></details></aside>
     <div class="resultats">
-      <div class="tete-vue"><div><h1>${t("tb.titre")}</h1><p class="intro">${t("tb.intro")}</p></div>
+      <div class="tete-vue"><h1>${t("tb.titre")}</h1>
         ${r ? `<div class="actions"><button type="button" class="btn secondaire petit" id="res-enregistrer">${t("res.enregistrer")}</button>
         <button type="button" class="btn secondaire petit" id="res-rapport">${t("res.exporter")}</button>
         <button type="button" class="btn petit" id="res-rapport-court">${t("res.exporter_court")}</button></div>` : ""}</div>
       ${r && r.couverture_theorique ? `<p class="avertissement" style="margin:0 0 16px"><b>${t("couv.theorique.titre")}</b>${t("couv.theorique")}</p>` : ""}
+      <section class="hero" id="hero"></section>
       <section class="question"><h2><span class="num">1</span>${t("tb.q1")}</h2><div id="q-situation"></div></section>
       <section class="question"><h2><span class="num">2</span>${t("tb.q2")}</h2><div id="q-risque"></div></section>
-      <section class="question"><h2><span class="num">3</span>${t("tb.q3")}</h2><div id="q-defavorable"></div></section>
+      <section class="question"><h2><span class="num">3</span>${t("tb.q3")}</h2>
+        <p class="phrase fort" id="q3-inverse"></p>
+        <div class="explorateur">
+          <label for="choc-direct"><span>${t("tb.choc_question")}</span><b id="choc-val"></b></label>
+          <input type="range" id="choc-direct" class="curseur large" min="-90" max="200" step="5">
+          <div class="graduations"><span>-90 %</span><span>0</span><span>+200 %</span></div>
+          <div class="chiffres" id="q3-direct"></div>
+        </div>
+        <div id="q3-table"></div>
+        <a class="lien-fleche" href="#analyse/stress">${t("tb.voir_stress")}</a></section>
       <section class="question"><h2><span class="num">4</span>${t("tb.q4")}</h2><div id="q-pistes"></div></section>
       <div id="q-detail"></div>
     </div></div>`;
   const champs = $("champs-tableau");
-  [...CHAMPS_TABLEAU, ...(avance ? CHAMPS_TABLEAU_AVANCE : [])].forEach((id) => { const c = champ(PAR_ID[id]); if (c) champs.appendChild(c); });
+  [...CHAMPS_TABLEAU, ...(avance ? CHAMPS_TABLEAU_AVANCE : [])].forEach((id) => { const c = champ(PAR_ID[id], { curseur: true }); if (c) champs.appendChild(c); });
   $("lancer-tableau").appendChild(boutonLancer(t(r ? "tb.relancer" : "assistant.lancer"), "btn accent large"));
+  const choc = $("choc-direct");
+  choc.value = etat.params.choc_direct;
+  $("choc-val").textContent = signePct(etat.params.choc_direct / 100);
+  choc.addEventListener("input", () => {
+    etat.params.choc_direct = Number(choc.value);
+    $("choc-val").textContent = signePct(etat.params.choc_direct / 100);
+    enregistrerBrouillon(); planifierApercu();
+  });
   majSituation();
+  majDonneesTableau();
   if (!r) {
-    const attente = `<p class="vide">${etat.calcul || !etat.pret ? t("tb.calcul") : t("tb.vide")}</p>`;
-    ["q-risque", "q-defavorable", "q-pistes"].forEach((id) => { $(id).innerHTML = attente; });
+    $("q-pistes").innerHTML = squelette(3);
     return;
   }
   $("res-rapport").addEventListener("click", exporterRapport);
   $("res-rapport-court").addEventListener("click", exporterRapportCourt);
   $("res-enregistrer").addEventListener("click", enregistrerSimulation);
-  const s = r.synthese, E = s.exercices.length, P = etat.parametresResultats, k = kpis(r);
-  const strat = P.appliquer_resultats ? t("p.strategie." + P.strategie) : t("p.strategie.aucune");
-  const nivSeuil = niveau("proba", k.seuil);
-  $("q-risque").innerHTML = `<p class="contexte">${nombre(s.n_trajectoires)} ${t("rapc.trajectoires")} · ${s.exercices[0]}–${s.exercices[E - 1]} · ${t("p.modele." + P.modele)} · ${t("p.lecture_fiscale." + P.lecture_fiscale)} · ${t("p.strategie")} : ${strat}</p>
-    <div class="risque">
-      <div class="principal-kpi ${nivSeuil}"><span class="etiquette">${t("res.kpi.seuil")}</span><span class="valeur">${pct(k.seuil)}</span>
-        <span class="niveau">${t("res.niveau." + nivSeuil)}</span><span class="texte">${t("tb.seuil_txt", { m: compact(s.minimum_amf) })}</span>${delta("seuil", k.seuil, (x) => pct(x))}</div>
-      <div class="secondaires">
-        ${secondaire("res.kpi.marge", compact(k.marge), t("tb.marge_txt", { p5: compact(s.marge_min_quantiles[0]) }), niveau("marge", { med: k.marge, p5: s.marge_min_quantiles[0] }, s.minimum_amf))}
-        ${secondaire("res.kpi.vente", pct(k.vente), t("tb.vente_txt"), niveau("proba", k.vente))}
-        ${secondaire("res.kpi.drawdown", pct(k.dd, 0), t("tb.dd_txt", { med: pct(s.drawdown_tresorerie_quantiles[0], 0) }), niveau("dd", k.dd))}
-      </div>
-    </div>
-    <div class="graphe"><div class="graphe-entete"><h3>${t("res.g.capital")}</h3><span>${t("tb.g.capital.leg")}</span></div><div id="g-capital"></div></div>
-    <p class="phrase">${resumeTexte(r)[0]}</p>`;
-  grapheEventail($("g-capital"), r.fonds_propres, {
-    libelle: t("res.g.capital"), format: compact, etiquettesX: (i) => String(ANNEE + i),
-    couleurs: [COULEURS.bleuClair, "#B7C7E0", COULEURS.nuit],
-    lignes: [{ valeur: s.minimum_amf, couleur: COULEURS.rouge, texte: t("info.minimum"), dessous: true, epaisseur: 2 },
-             { valeur: s.seuil_liquide, couleur: COULEURS.orange, texte: "130 %", pointille: true }],
-    infobulle: (i) => bulleQuantiles(r.fonds_propres, i, "31/12/" + (ANNEE + i), euros),
-  });
-  const inv = etat.inverse && etat.inverse.seuils, st = etat.stress && etat.stress.scenarios;
-  const phraseInv = inv ? (inv.minimum.baisse ? t("tb.inv_seuil", { c: pct(-inv.minimum.baisse.choc, 0), p: euros(inv.minimum.baisse.cours) }) : t("tb.inv_jamais"))
-    + (inv.vente_forcee.baisse ? " " + t("tb.inv_vente", { c: pct(-inv.vente_forcee.baisse.choc, 0) }) : "") + (inv.minimum.hausse ? " " + t("tb.inv_hausse", { c: pct(inv.minimum.hausse.choc, 0) }) : "") : "";
-  const ligneSc = (n) => st && st[n] ? `<tr><td>${t("stress." + n)}</td><td>${st[n].creux != null ? pct(st[n].creux, 0) + " → " : ""}${(st[n].choc > 0 ? "+" : "") + pct(st[n].choc, 0)}</td><td>${compact(st[n].provision)}</td>
-    <td>${compact(st[n].fonds_propres_reglementaires)}</td><td class="${st[n].marge_reglementaire < 0 ? "negatif" : ""}">${compact(st[n].marge_reglementaire)}</td><td>${st[n].btc_vendus > 0 ? nombre(st[n].btc_vendus, 2) + " BTC" : "—"}</td></tr>` : "";
-  $("q-defavorable").innerHTML = `<p class="phrase fort">${phraseInv}</p>
-    <div class="tableau leger"><table class="donnees"><thead><tr><th scope="col">${t("tb.scenario")}</th><th scope="col">${t("stress.l.choc")}</th><th scope="col">${t("stress.l.provision")}</th><th scope="col">${t("rapc.fpr")}</th><th scope="col">${t("rapc.marge")}</th><th scope="col">${t("stress.l.btc_vendus")}</th></tr></thead>
-    <tbody>${["severe", "krach_reprise", "extreme"].map(ligneSc).join("")}</tbody></table></div>
-    <a class="lien-fleche" href="#analyse/stress">${t("tb.voir_stress")}</a>`;
+  const s = r.synthese, E = s.exercices.length, P = etat.parametresResultats;
   $("q-pistes").innerHTML = `<ul class="pistes">${pistes(r).map(([o, txt]) => `<li><a href="#analyse/${o}"><span>${txt}</span><span class="vers">${t("onglet." + o)} →</span></a></li>`).join("")}</ul>
-    <p class="aide" style="margin:8px 0 0">${t("tb.pistes_note")}</p>`;
+    <p class="aide" style="margin:8px 0 0">${t(etat.modifie ? "tb.pistes_note_ancien" : "tb.pistes_note")}</p>`;
   $("q-detail").innerHTML = `
     <details class="repli" ${avance ? "open" : ""}><summary>${t("tb.det.synthese")}</summary>
       <div class="carte synthese">${resumeTexte(r).map((x) => `<p>${x}</p>`).join("")}<p class="aide" style="margin:0">${t("res.synthese.avert")}</p></div>
@@ -598,28 +603,151 @@ function rendreTableau() {
         ${["5", "25", "50", "75", "95"].map((q) => `<tr><td>${t("tb.marge_q", { q })}</td>${s.marge_quantiles[q].map((x) => `<td class="${x < 0 ? "negatif" : ""}">${compact(x)}</td>`).join("")}</tr>`).join("")}
       </tbody></table></div></details>
     <details class="repli" ${avance ? "open" : ""}><summary>${t("res.repli.ouverture")}</summary><div class="tableau">${tableOuverture(r.situation_initiale)}</div></details>`;
-  const qTot = P.lots.reduce((x, [q]) => x + Number(q), 0);
-  const coutMoyen = qTot > 0 ? P.lots.reduce((x, [q, c]) => x + q * c, 0) / qTot : 0;
-  grapheEventail($("g-cours"), r.eventail_cours, {
-    log: true, libelle: t("res.g.cours"), format: compact, etiquettesX: (i) => libelleAnnee(i, E),
-    lignes: [{ valeur: coutMoyen, couleur: COULEURS.nuit, texte: t("tb.prix_revient"), pointille: true }],
-    infobulle: (i) => bulleQuantiles(r.eventail_cours, i, moisTexte(i), euros),
-  });
-  grapheHistogramme($("g-risque"), r.histogramme_marge_min, {
-    libelle: t("res.g.risque"), format: compact, seuil: { valeur: 0, texte: t("info.minimum") },
-    couleur: (a, z) => (z <= 0 ? COULEURS.rouge : a < 0.3 * s.minimum_amf ? COULEURS.orange : COULEURS.turquoise),
-  });
-  const sel = $("annee-histo");
-  sel.value = String(etat.anneeHisto);
-  const histo = () => {
-    etat.anneeHisto = Number(sel.value);
-    const h = r.histogrammes_resultat_btc[etat.anneeHisto];
-    grapheHistogramme($("g-resultat"), h, { libelle: t("res.g.resultat"), format: compact });
-    $("g-resultat-note").textContent = t("res.zero", { p: pct(h.part_zero) });
+  // Les graphiques des sections repliées sont dessinés à l'ouverture (ECharts a besoin d'une largeur).
+  const dessinerDistributions = () => {
+    if ($("g-cours").dataset.fait) return;
+    $("g-cours").dataset.fait = "1";
+    const qTot = P.lots.reduce((x, [q]) => x + Number(q), 0);
+    const coutMoyen = qTot > 0 ? P.lots.reduce((x, [q, c]) => x + q * c, 0) / qTot : 0;
+    grapheEventail($("g-cours"), r.eventail_cours, {
+      log: true, libelle: t("res.g.cours"), format: compact, etiquettesX: (i) => libelleAnnee(i, E),
+      lignes: [{ valeur: coutMoyen, couleur: COULEURS.nuit, texte: t("tb.prix_revient"), pointille: true }],
+      infobulle: (i) => bulleQuantiles(r.eventail_cours, i, moisTexte(i), euros),
+    });
+    grapheHistogramme($("g-risque"), r.histogramme_marge_min, {
+      libelle: t("res.g.risque"), format: compact, seuil: { valeur: 0, texte: t("info.minimum") },
+      couleur: (a, z) => (z <= 0 ? COULEURS.rouge : a < 0.3 * s.minimum_amf ? COULEURS.orange : COULEURS.turquoise),
+    });
+    const sel = $("annee-histo");
+    sel.value = String(etat.anneeHisto);
+    const histo = () => {
+      etat.anneeHisto = Number(sel.value);
+      const h = r.histogrammes_resultat_btc[etat.anneeHisto];
+      grapheHistogramme($("g-resultat"), h, { libelle: t("res.g.resultat"), format: compact });
+      $("g-resultat-note").textContent = t("res.zero", { p: pct(h.part_zero) });
+    };
+    sel.addEventListener("change", histo);
+    histo();
   };
-  sel.addEventListener("change", histo);
-  histo();
+  const det = $("q-detail").querySelectorAll("details")[1];
+  if (det.open) dessinerDistributions();
+  det.addEventListener("toggle", () => { if (det.open) dessinerDistributions(); });
 }
+
+/* Données affichées dans la vue d'ensemble : l'aperçu instantané si les hypothèses ont changé depuis
+   le dernier calcul complet, sinon le calcul complet. Même moteur dans les deux cas. */
+function donneesTableau() {
+  const r = etat.resultats, a = etat.apercu;
+  if (a && (etat.modifie || !r)) {
+    return { apercu: true, n: a.n_trajectoires, minimum: a.minimum_amf, seuil: a.seuil_liquide, pMin: a.proba_sous_minimum,
+      margeMed: a.marge_mediane_fin, margeP5: a.marge_min_p5, pVente: a.proba_vente_forcee, dd95: a.drawdown_p95, ddMed: a.drawdown_median,
+      fp: a.fonds_propres, stress: a.stress, inverse: a.inverse, E: a.fonds_propres["50"].length - 1 };
+  }
+  if (!r) return null;
+  const s = r.synthese, E = s.exercices.length;
+  return { apercu: false, n: s.n_trajectoires, minimum: s.minimum_amf, seuil: s.seuil_liquide, pMin: s.proba_sous_minimum,
+    margeMed: s.marge_quantiles["50"][E - 1], margeP5: s.marge_min_quantiles[0], pVente: s.proba_vente_forcee,
+    dd95: s.drawdown_tresorerie_quantiles[1], ddMed: s.drawdown_tresorerie_quantiles[0], fp: r.fonds_propres,
+    stress: etat.stress && etat.stress.scenarios, inverse: etat.inverse && etat.inverse.seuils, E };
+}
+function majDonneesTableau() {
+  if (!$("hero")) return;
+  const d = donneesTableau();
+  if (!d) {
+    $("hero").innerHTML = `<div class="squelette-hero">${squelette(1, "titre")}${squelette(3, "chiffre")}</div>`;
+    $("q-risque").innerHTML = squelette(3, "chiffre") + squelette(1, "graphe");
+    $("q3-inverse").innerHTML = squelette(1);
+    $("q3-table").innerHTML = squelette(3);
+    majDirect();
+    return;
+  }
+  const niv = niveau("proba", d.pMin);
+  const bas = d.inverse && d.inverse.minimum.baisse, haut = d.inverse && d.inverse.minimum.hausse;
+  const phrase = !d.inverse ? "" : bas ? t("hero.seuil", { c: pct(-bas.choc, 0), p: compact(bas.cours) }) : t("hero.resiste");
+  $("hero").className = "hero " + niv;
+  $("hero").innerHTML = `<p class="sur-titre">${d.apercu ? `<span class="pastille-direct"></span>${t("hero.apercu", { n: nombre(d.n) })}` : t("hero.complet", { n: nombre(d.n), e: d.E })}</p>
+    <h2 class="hero-phrase">${phrase}</h2>
+    <div class="hero-chiffres">
+      <div><span class="valeur" data-anim="seuil">${bas ? "-" + pct(-bas.choc, 0) : t("hero.aucun")}</span><span class="etiquette">${t("hero.l.seuil")}</span></div>
+      <div class="${niv}"><span class="valeur">${pct(d.pMin)}</span><span class="etiquette">${t("hero.l.pmin", { e: d.E })}</span></div>
+      <div class="${niveau("proba", d.pVente)}"><span class="valeur">${pct(d.pVente)}</span><span class="etiquette">${t("hero.l.pvente")}</span></div>
+    </div>
+    ${haut ? `<p class="hero-note">${t("tb.inv_hausse", { c: pct(haut.choc, 0) })}</p>` : ""}`;
+  $("q-risque").innerHTML = `<div class="risque trois">
+      ${secondaire("res.kpi.marge", compact(d.margeMed), t("tb.marge_txt2"), niveau("marge", { med: d.margeMed, p5: d.margeP5 }, d.minimum))}
+      ${secondaire("tb.k.point_bas", compact(d.margeP5), t("tb.point_bas_txt"), d.margeP5 < 0 ? "eleve" : d.margeP5 < 0.3 * d.minimum ? "modere" : "faible")}
+      ${secondaire("res.kpi.drawdown", pct(d.dd95, 0), t("tb.dd_txt", { med: pct(d.ddMed, 0) }), niveau("dd", d.dd95))}
+    </div>
+    <div class="graphe"><div class="graphe-entete"><h3>${t("res.g.capital")}</h3><span>${t("tb.g.capital.leg")}</span></div><div id="g-capital"></div></div>`;
+  grapheEventail($("g-capital"), d.fp, {
+    libelle: t("res.g.capital"), format: compact, etiquettesX: (i) => String(ANNEE + i), hauteur: 300,
+    couleurs: [COULEURS.bleuClair, "#B7C7E0", COULEURS.nuit],
+    lignes: [{ valeur: d.minimum, couleur: COULEURS.rouge, texte: t("info.minimum"), dessous: true, epaisseur: 2 },
+             { valeur: d.seuil, couleur: COULEURS.orange, texte: "130 %", pointille: true }],
+    infobulle: (i) => bulleQuantiles(d.fp, i, "31/12/" + (ANNEE + i), euros),
+  });
+  const inv = d.inverse;
+  $("q3-inverse").textContent = !inv ? "" : (bas ? t("tb.inv_seuil", { c: pct(-bas.choc, 0), p: euros(bas.cours) }) : t("tb.inv_jamais"))
+    + (inv.vente_forcee.baisse ? " " + t("tb.inv_vente", { c: pct(-inv.vente_forcee.baisse.choc, 0) }) : "");
+  const st = d.stress;
+  const ligneSc = (n) => st && st[n] ? `<tr><td>${t("stress." + n)}</td><td>${st[n].creux != null ? pct(st[n].creux, 0) + " → " : ""}${signePct(st[n].choc)}</td><td>${compact(st[n].provision)}</td>
+    <td>${compact(st[n].fonds_propres_reglementaires)}</td><td class="${st[n].marge_reglementaire < 0 ? "negatif" : ""}">${compact(st[n].marge_reglementaire)}</td><td>${st[n].btc_vendus > 0 ? nombre(st[n].btc_vendus, 2) + " BTC" : "—"}</td></tr>` : "";
+  $("q3-table").innerHTML = `<div class="tableau leger"><table class="donnees"><thead><tr><th scope="col">${t("tb.scenario")}</th><th scope="col">${t("stress.l.choc")}</th><th scope="col">${t("stress.l.provision")}</th><th scope="col">${t("rapc.fpr")}</th><th scope="col">${t("rapc.marge")}</th><th scope="col">${t("stress.l.btc_vendus")}</th></tr></thead>
+    <tbody>${["severe", "krach_reprise", "extreme"].map(ligneSc).join("")}</tbody></table></div>`;
+  majDirect();
+}
+function majDirect() {
+  const box = $("q3-direct");
+  if (!box) return;
+  const x = etat.apercu && etat.apercu.stress && etat.apercu.stress.direct;
+  if (!x) { box.innerHTML = squelette(4, "chiffre"); return; }
+  box.innerHTML = chiffre("tb.d.cours", compact(x.cours_final), "")
+    + chiffre("stress.l.provision", compact(x.provision), "")
+    + chiffre("stress.l.fonds_propres_reglementaires", compact(x.fonds_propres_reglementaires), "")
+    + chiffre("tb.d.marge", compact(x.marge_reglementaire), x.btc_vendus > 0 ? t("tb.d.ventes", { q: nombre(x.btc_vendus, 2) }) : t("tb.d.sans_vente"), x.marge_reglementaire < 0 ? "negatif" : "");
+}
+const signePct = (v) => (v > 0 ? "+" : "") + pct(v, 0);
+function squelette(n = 1, forme = "ligne") {
+  return `<div class="squelettes ${forme}" aria-hidden="true">${Array.from({ length: n }, () => `<span class="squelette"></span>`).join("")}</div>`;
+}
+
+/* ---------- Aperçu instantané : à chaque changement, le moteur recalcule sur 1 000 trajectoires ---------- */
+let minuterieApercu = null, apercuEnCours = false, apercuEnAttente = false;
+function planifierApercu(immediat = false) {
+  clearTimeout(minuterieApercu);
+  minuterieApercu = setTimeout(executerApercu, immediat ? 0 : 180);
+}
+async function executerApercu() {
+  if (!etat.pret || etat.calcul || apercuEnCours) { apercuEnAttente = true; return; }
+  let p;
+  try { p = parametresMoteur(); } catch (_) { return; }
+  apercuEnCours = true; apercuEnAttente = false;
+  try {
+    etat.apercu = await appeler("apercu", { ...p, choc_direct: Number(etat.params.choc_direct) / 100 });
+    if (etat.vue === "tableau") majDonneesTableau();
+  } catch (_) { /* paramètres incomplets pendant la saisie */ }
+  finally {
+    apercuEnCours = false;
+    if (apercuEnAttente) planifierApercu(true);
+  }
+}
+
+/* ---------- Champs : montants lisibles et curseurs ---------- */
+const CURSEURS = { capitaux_propres: [0, 20e6, 50e3], frais_generaux: [0, 10e6, 50e3], encours_geres: [0, 20e9, 50e6], tresorerie_eur: [0, 10e6, 10e3],
+  cours_depart: [5e3, 250e3, 500], resultat_hors_btc: [-2e6, 5e6, 10e3], deductions_prudentielles: [0, 5e6, 10e3] };
+function lireMontant(texte) {
+  let s = String(texte).trim().toLowerCase().replace(/[\s\u202f\u00a0€]/g, "");
+  let m = 1;
+  if (/(md|mds|bn)$/.test(s)) { m = 1e9; s = s.replace(/(md|mds|bn)$/, ""); }
+  else if (/m$/.test(s)) { m = 1e6; s = s.slice(0, -1); }
+  else if (/k$/.test(s)) { m = 1e3; s = s.slice(0, -1); }
+  s = s.replace(",", ".");
+  if (s === "" || s === "-") return NaN;
+  const v = Number(s);
+  return isFinite(v) ? v * m : NaN;
+}
+const montantTexte = (v) => (v === "" || v == null || !isFinite(Number(v)) ? "" : new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 }).format(Number(v)));
+
 function secondaire(cle, valeur, texte, niv) {
   return `<div class="kpi-secondaire ${niv}"><span class="etiquette">${t(cle)}</span><span class="valeur">${valeur}</span><span class="texte"><i class="pastille" aria-hidden="true"></i>${t("res.niveau." + niv)} · ${texte}</span></div>`;
 }
@@ -627,10 +755,45 @@ function secondaire(cle, valeur, texte, niv) {
 /* ---------- Analyse des risques : cinq onglets ---------- */
 function rendreAnalyse() {
   const v = $("vue-analyse");
-  v.innerHTML = `<div class="tete-vue"><div><h1>${t("nav.analyse")}</h1><p class="intro">${t("ana.intro")}</p></div></div>
+  v.innerHTML = `<div class="tete-vue"><h1>${t("nav.analyse")}</h1></div>
     <div class="onglets" role="tablist">${ONGLETS.map((o) => `<a role="tab" href="#analyse/${o}" aria-selected="${o === etat.onglet}">${t("onglet." + o)}</a>`).join("")}</div>
+    <p class="hero-onglet" id="hero-onglet"></p>
     <div class="panneau" role="tabpanel" id="vue-${etat.onglet}"></div>`;
   ({ stress: rendreStress, sensibilite: rendreSensibilite, liquidite: rendreLiquidite, couverture: rendreCouverture, politiques: rendrePolitiques })[etat.onglet]();
+  const h = heroOnglet(etat.onglet);
+  $("hero-onglet").innerHTML = h;
+  $("hero-onglet").hidden = !h;
+}
+function heroOnglet(o) {
+  const r = etat.resultats;
+  try {
+    if (o === "stress" && etat.stress) {
+      const sc = etat.stress.scenarios, noms = Object.keys(sc);
+      const pire = noms.reduce((a, b) => (sc[a].marge_reglementaire <= sc[b].marge_reglementaire ? a : b));
+      return t("hero.stress", { s: t("stress." + pire), m: compact(sc[pire].marge_reglementaire) });
+    }
+    if (o === "sensibilite" && etat.sensibilite) {
+      const m = etat.sensibilite, j = m.chocs.indexOf(Math.min(...m.chocs));
+      let max = null;
+      m.allocations.forEach((a, i) => { if (m.marge[i][j] >= 0) max = a; });
+      return max != null ? t("hero.sens", { a: pct(max, 0), c: pct(-m.chocs[j], 0) }) : t("hero.sens_aucune", { c: pct(-m.chocs[j], 0) });
+    }
+    if (o === "liquidite" && r) {
+      return t("hero.liq", { a: pct(r.comparaison.A.proba_vente_forcee), b: pct(r.comparaison.B.proba_vente_forcee), m: nombre(r.synthese.mois_couverts_quantiles["50"][0], 1) });
+    }
+    if (o === "couverture" && r) {
+      const P = r.protections, noms = ["aucune", "puts", "collar", "calls"];
+      const meilleur = noms.reduce((a, b) => (P[a].marge_min_p5 >= P[b].marge_min_p5 ? a : b));
+      const gain = P[meilleur].marge_min_p5 - P.aucune.marge_min_p5;
+      return meilleur === "aucune" || gain < Math.max(10000, 0.02 * Math.abs(P.aucune.marge_min_p5)) ? t("hero.couv_aucune", { m: compact(P.aucune.marge_min_p5) })
+        : t("hero.couv", { s: t("p.strategie." + meilleur), m: compact(P[meilleur].marge_min_p5), z: compact(P.aucune.marge_min_p5) });
+    }
+    if (o === "politiques" && etat.politiques) {
+      const a = etat.politiques.politiques[0];
+      return t("hero.pol", { a: pct(a.allocation, 0), r: pct(a.rendement_median), p: compact(a.perte_p5) });
+    }
+  } catch (_) { return ""; }
+  return "";
 }
 function lignesLiquidite(s) {
   const mc = s.mois_couverts_quantiles, last = s.exercices.length - 1;

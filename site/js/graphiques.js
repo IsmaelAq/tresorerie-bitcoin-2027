@@ -1,4 +1,5 @@
-/* Graphiques SVG sans dépendance : éventails de quantiles, histogrammes, profil d'options, carte de chaleur. */
+/* Graphiques : ECharts (rendu SVG, imprimable) si la bibliothèque est chargée, sinon SVG fait main.
+   Versions SVG de secours : éventails de quantiles, histogrammes, profil d'options, carte de chaleur. */
 "use strict";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -68,7 +69,7 @@ function infobulle(conteneur, s, W, xs, contenu) {
  * Éventail de quantiles (clés "5","25","50","75","95").
  * opts : { log, etiquettesX(i) -> texte|null, lignes: [{valeur, couleur, texte, pointille}], format, libelle, couleurs, infobulle(i) }
  */
-function grapheEventail(conteneur, q, opts) {
+function grapheEventailSVG(conteneur, q, opts) {
   const W = opts.largeur || 720, H = opts.hauteur || 320, g = 74, d = 18, h = 16, b = 34;
   const s = svgElement(W, H, opts.libelle);
   const n = q["50"].length;
@@ -107,7 +108,7 @@ function grapheEventail(conteneur, q, opts) {
 }
 
 /* Histogramme ; opts.seuil : ligne verticale (valeur, texte) ; classes colorées selon le signe. */
-function grapheHistogramme(conteneur, hst, opts) {
+function grapheHistogrammeSVG(conteneur, hst, opts) {
   const W = 600, H = 260, g = 40, d = 16, haut = 18, b = 40;
   const s = svgElement(W, H, opts.libelle);
   const n = hst.comptes.length, max = Math.max(...hst.comptes, 1), lo = hst.bords[0], hi = hst.bords[n];
@@ -130,7 +131,7 @@ function grapheHistogramme(conteneur, hst, opts) {
 }
 
 /* Profil à l'échéance pour 1 BTC couvert ; cours en fraction du cours d'ouverture. */
-function grapheProfil(conteneur, c, prime, frais, textes) {
+function grapheProfilSVG(conteneur, c, prime, frais, textes) {
   const W = 720, H = 290, g = 58, d = 20, h = 16, b = 44;
   const s = svgElement(W, H, textes.libelle);
   const xs = [], sans = [], avec = [];
@@ -177,4 +178,130 @@ function carteChaleur(conteneur, lignes, colonnes, valeurs, couleur, format, tex
   });
   table.appendChild(tbody);
   conteneur.replaceChildren(table);
+}
+
+
+/* ---------- ECharts ---------- */
+const POLICE = "Inter, system-ui, sans-serif", MONO = "'IBM Plex Mono', ui-monospace, monospace";
+const GRAPHES = new Set();
+window.addEventListener("resize", () => GRAPHES.forEach((g) => { if (g.isDisposed()) GRAPHES.delete(g); else g.resize(); }));
+function ecInit(conteneur, hauteur) {
+  const ancien = window.echarts.getInstanceByDom(conteneur);
+  if (ancien) { GRAPHES.delete(ancien); ancien.dispose(); }
+  conteneur.replaceChildren();
+  conteneur.style.height = hauteur + "px";
+  conteneur.style.width = "100%";
+  const g = window.echarts.init(conteneur, null, { renderer: "svg" });
+  GRAPHES.add(g);
+  return g;
+}
+const AXE = {
+  axisLine: { lineStyle: { color: "#C9CFD8" } }, axisTick: { show: false },
+  axisLabel: { color: COULEURS.gris, fontFamily: MONO, fontSize: 11 },
+  splitLine: { lineStyle: { color: "#EEF0F3" } },
+};
+const BULLE = {
+  backgroundColor: COULEURS.nuit, borderWidth: 0, padding: [8, 10],
+  textStyle: { color: "#fff", fontFamily: MONO, fontSize: 12 }, extraCssText: "border-radius:6px;box-shadow:none;",
+};
+function ligneRepere(l) {
+  return { yAxis: l.valeur, lineStyle: { color: l.couleur, width: l.epaisseur || 1.5, type: l.pointille ? "dashed" : "solid" },
+    label: { formatter: l.texte, position: "insideEndTop", color: l.couleur, fontFamily: POLICE, fontWeight: 600, fontSize: 11, ...(l.dessous ? { position: "insideEndBottom" } : {}) } };
+}
+/* Bande entre deux quantiles : un polygone, valable en échelle linéaire comme logarithmique. */
+function serieBande(bas, haut, couleur) {
+  return { type: "custom", silent: true, z: 1, data: [0], renderItem: (params, api) => {
+    const pts = haut.map((v, i) => api.coord([i, v])).concat(bas.map((v, i) => api.coord([i, v])).reverse());
+    return { type: "polygon", shape: { points: pts }, style: { fill: couleur } };
+  } };
+}
+
+function grapheEventail(conteneur, q, opts) {
+  if (!window.echarts) return grapheEventailSVG(conteneur, q, opts);
+  const n = q["50"].length, c = opts.couleurs || [COULEURS.turquoiseClair, COULEURS.turquoiseMoyen, COULEURS.nuit];
+  const extremes = [...q["5"], ...q["95"], ...(opts.lignes || []).map((l) => l.valeur)];
+  const log = opts.log && Math.min(...extremes) > 0;
+  const g = ecInit(conteneur, opts.hauteur || 320);
+  const etiquettes = Array.from({ length: n }, (_, i) => opts.etiquettesX(i));
+  g.setOption({
+    animationDuration: 700, animationEasing: "cubicOut",
+    grid: { left: 8, right: 16, top: 18, bottom: 8, containLabel: true },
+    xAxis: { type: "category", boundaryGap: false, data: etiquettes.map((e) => e ?? ""), ...AXE, splitLine: { show: false },
+      axisLabel: { ...AXE.axisLabel, interval: (i) => etiquettes[i] != null, hideOverlap: true } },
+    yAxis: { type: log ? "log" : "value", scale: !log, ...AXE, axisLabel: { ...AXE.axisLabel, formatter: (v) => opts.format(v) },
+      ...(log ? { min: Math.min(...extremes) * 0.9, max: Math.max(...extremes) * 1.05 } : {}) },
+    tooltip: opts.infobulle ? { trigger: "axis", ...BULLE, axisPointer: { type: "line", lineStyle: { color: COULEURS.gris, type: "dashed" } },
+      formatter: (ps) => opts.infobulle((ps.find((x) => x.seriesType === "line") || ps[0]).dataIndex) } : { show: false },
+    series: [
+      serieBande(q["5"], q["95"], c[0]),
+      serieBande(q["25"], q["75"], c[1]),
+      { type: "line", data: q["50"], symbol: "none", z: 3, lineStyle: { color: c[2], width: 2.5 }, itemStyle: { color: c[2] },
+        markLine: { symbol: "none", silent: true, animation: false, data: (opts.lignes || []).map(ligneRepere) } },
+    ],
+  });
+  conteneur.setAttribute("role", "img");
+  conteneur.setAttribute("aria-label", opts.libelle);
+  return g;
+}
+
+function grapheHistogramme(conteneur, hst, opts) {
+  if (!window.echarts) return grapheHistogrammeSVG(conteneur, hst, opts);
+  const n = hst.comptes.length;
+  const donnees = hst.comptes.map((c, i) => [hst.bords[i], hst.bords[i + 1], c]);
+  const couleur = (a, z) => (opts.couleur ? opts.couleur(a, z) : a <= 0 && z >= 0 ? COULEURS.nuit : z <= 0 ? COULEURS.orange : COULEURS.turquoise);
+  const total = hst.comptes.reduce((x, y) => x + y, 0) || 1;
+  const g = ecInit(conteneur, opts.hauteur || 260);
+  g.setOption({
+    animationDuration: 600,
+    grid: { left: 8, right: 16, top: 26, bottom: 8, containLabel: true },
+    xAxis: { type: "value", min: hst.bords[0], max: hst.bords[n], ...AXE, splitLine: { show: false },
+      axisLabel: { ...AXE.axisLabel, formatter: (v) => opts.format(v), hideOverlap: true } },
+    yAxis: { type: "value", ...AXE, axisLabel: { ...AXE.axisLabel, formatter: (v) => Math.round((v / total) * 100) + " %" } },
+    tooltip: { trigger: "item", ...BULLE, formatter: (p) => `${opts.format(p.value[0])} → ${opts.format(p.value[1])}<br><b>${(p.value[2] / total * 100).toFixed(1).replace(".", ",")} %</b>` },
+    series: [{ type: "custom", data: donnees, encode: { x: [0, 1], y: 2 }, renderItem: (params, api) => {
+      const a = api.value(0), z = api.value(1), h = api.value(2);
+      const p0 = api.coord([a, 0]), p1 = api.coord([z, h]);
+      return { type: "rect", shape: { x: p0[0] + 1, y: p1[1], width: Math.max(1, p1[0] - p0[0] - 2), height: p0[1] - p1[1], r: [2, 2, 0, 0] },
+        style: { fill: couleur(a, z) }, emphasis: { style: { opacity: 0.8 } } };
+    },
+    markLine: opts.seuil != null && opts.seuil.valeur >= hst.bords[0] && opts.seuil.valeur <= hst.bords[n] ? { symbol: "none", silent: true,
+      data: [{ xAxis: opts.seuil.valeur, lineStyle: { color: COULEURS.rouge, width: 2, type: "solid" },
+        label: { formatter: opts.seuil.texte, color: COULEURS.rouge, fontFamily: POLICE, fontWeight: 600, position: "end" } }] } : undefined }],
+  });
+  conteneur.setAttribute("role", "img");
+  conteneur.setAttribute("aria-label", opts.libelle);
+  return g;
+}
+
+function grapheProfil(conteneur, c, prime, frais, textes) {
+  if (!window.echarts) return grapheProfilSVG(conteneur, c, prime, frais, textes);
+  const put = c.strategie === "puts" || c.strategie === "collar", call = c.strategie === "collar" || c.strategie === "calls";
+  const sans = [], avec = [];
+  for (let i = 0; i <= 120; i++) {
+    const S = 0.2 + (i / 120) * 2.0;
+    let v = S;
+    if (c.strategie !== "aucune") v = S - (call ? Math.max(S - c.k_call, 0) : 0) + (put ? Math.max(c.k_put - S, 0) : 0) - prime - frais;
+    sans.push([S, S]); avec.push([S, v]);
+  }
+  const p100 = (v) => Math.round(v * 100) + " %";
+  const reperes = [];
+  if (put) reperes.push({ xAxis: c.k_put, label: { formatter: "put " + p100(c.k_put) } });
+  if (call) reperes.push({ xAxis: c.k_call, label: { formatter: "call " + p100(c.k_call) } });
+  const g = ecInit(conteneur, 290);
+  g.setOption({
+    animationDuration: 500,
+    grid: { left: 8, right: 20, top: 18, bottom: 30, containLabel: true },
+    xAxis: { type: "value", min: 0.2, max: 2.2, name: textes.axe, nameLocation: "middle", nameGap: 28, nameTextStyle: { color: COULEURS.gris, fontFamily: POLICE },
+      ...AXE, splitLine: { show: false }, axisLabel: { ...AXE.axisLabel, formatter: p100 } },
+    yAxis: { type: "value", min: 0, max: 2.4, ...AXE, axisLabel: { ...AXE.axisLabel, formatter: p100 } },
+    tooltip: { trigger: "axis", ...BULLE, formatter: (ps) => `${p100(ps[0].value[0])}<br>` + ps.map((x) => `${x.marker}${p100(x.value[1])}`).join("<br>") },
+    series: [
+      { type: "line", data: sans, symbol: "none", lineStyle: { color: "#8D96A6", width: 2, type: "dashed" }, itemStyle: { color: "#8D96A6" } },
+      ...(c.strategie !== "aucune" ? [{ type: "line", data: avec, symbol: "none", lineStyle: { color: COULEURS.turquoise, width: 3 }, itemStyle: { color: COULEURS.turquoise },
+        markLine: { symbol: "none", silent: true, lineStyle: { color: COULEURS.nuit, type: "dotted" }, label: { color: COULEURS.nuit, fontFamily: MONO, fontSize: 11 }, data: reperes } }] : []),
+    ],
+  });
+  conteneur.setAttribute("role", "img");
+  conteneur.setAttribute("aria-label", textes.libelle);
+  return g;
 }
