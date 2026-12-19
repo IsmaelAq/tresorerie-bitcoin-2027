@@ -126,6 +126,9 @@ scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 - **Analyse des risques** : stress tests (avec stress inversé et journal comptable), sensibilité, liquidité, couverture (décomposition, optimisation), politiques.
 - **Méthodologie** : règles classées par nature avec filtre, formules et modèles, limites.
 - Les deux modes partagent le même état et le même moteur ; le changement de mode conserve paramètres et résultats.
+- **Réaction en direct** : chaque changement d'hypothèse (curseurs, montants) relance un aperçu du moteur sur 1 000 trajectoires (`interface.apercu`), avec le stress inversé et un choc choisi au curseur ; « Relancer » produit le calcul complet (5 000 trajectoires et toutes les analyses).
+- **Chiffre héros** : chaque écran commence par la phrase-clé (seuil de rupture, pire scénario, meilleure protection…).
+- **Graphiques** : [Apache ECharts](https://echarts.apache.org) (licence Apache 2.0), rendu SVG imprimable ; repli sur des graphiques SVG maison si la bibliothèque ne se charge pas.
 
 ## Déploiement
 
