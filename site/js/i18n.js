@@ -35,7 +35,7 @@ const TEXTES = {
 
     "p.statut": "Statut réglementaire", "p.statut.FIA": "SGP de FIA (art. 317-2)", "p.statut.OPCVM": "SGP d'OPCVM (art. 321-10)",
     "p.statut.FIA_OPCVM": "SGP agréée FIA et OPCVM (art. 321-10)",
-    "p.capitaux_propres": "Capitaux propres à l'ouverture", "p.capitaux_propres.aide": "Comptes sociaux, bitcoin compris au coût",
+    "p.capitaux_propres": "Capitaux propres à l'ouverture", "p.capitaux_propres.aide": "Au 31/12/2026, après la provision de la perte latente du bitcoin (comptes sociaux)",
     "p.frais_generaux": "Frais généraux réglementaires (montant saisi)", "p.frais_generaux.aide": "Exercice précédent, déjà calculés par vous selon l'art. 13 du règlement (UE) 2019/2033 : le simulateur ne les recalcule pas",
     "p.encours_geres": "Encours gérés", "p.encours_geres.aide": "Pour le complément de 0,02 % au-delà de 250 M€",
     "p.resultat_hors_btc": "Résultat annuel hors bitcoin, avant IS", "p.resultat_hors_btc.aide": "Supposé encaissé chaque mois",
@@ -187,7 +187,7 @@ const TEXTES = {
 
     "p.statut": "Regulatory status", "p.statut.FIA": "AIF manager (art. 317-2)", "p.statut.OPCVM": "UCITS manager (art. 321-10)",
     "p.statut.FIA_OPCVM": "AIF and UCITS manager (art. 321-10)",
-    "p.capitaux_propres": "Opening equity", "p.capitaux_propres.aide": "Statutory accounts, Bitcoin at cost",
+    "p.capitaux_propres": "Opening equity", "p.capitaux_propres.aide": "At 31/12/2026, after the provision for the Bitcoin unrealised loss (statutory accounts)",
     "p.frais_generaux": "Regulatory fixed overheads (as entered)", "p.frais_generaux.aide": "Previous year, already computed by you under art. 13 of Regulation (EU) 2019/2033: the simulator does not recompute them",
     "p.encours_geres": "Assets under management", "p.encours_geres.aide": "For the 0.02% add-on above €250m",
     "p.resultat_hors_btc": "Annual pre-tax profit excluding Bitcoin", "p.resultat_hors_btc.aide": "Assumed to be collected monthly",

@@ -94,6 +94,8 @@ p.hypothese { border-left: 3px solid var(--orange); padding-left: 10px; }
 
 /* Vue d'ensemble : panneau d'hypothèses + résultats */
 .tableau-bord { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 28px; align-items: start; }
+.tableau-bord > *, .deux-col > *, .resultats, .question, main, .vue { min-width: 0; }
+main { overflow-x: clip; }
 .panneau-hypotheses { position: sticky; top: 112px; max-height: calc(100vh - 128px); overflow-y: auto; background: var(--carte); border: 1px solid var(--trait); border-radius: var(--rayon); }
 .panneau-hypotheses summary { list-style: none; padding: 16px 18px 10px; cursor: default; }
 .panneau-hypotheses summary::-webkit-details-marker { display: none; }
