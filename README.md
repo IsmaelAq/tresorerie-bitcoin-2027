@@ -116,7 +116,7 @@ scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 - Frais généraux réglementaires et éligibilité des placements non vérifiés.
 - Contrôles aux seules clôtures annuelles ; acomptes d'IS ignorés ; pas de dividende.
 - Pas de risque de contrepartie, d'appel de marge en cours d'année, ni de liquidité du marché du bitcoin (ventes au cours, sans impact de prix).
-- Résultat hors bitcoin constant d'une année à l'autre ; pas de corrélation avec le marché du bitcoin.
+- Revenus liés au bitcoin : lien linéaire au cours du mois, sans décalage ni décollecte ; frais généraux fixes.
 - Optimisation sur une grille (61 combinaisons, au plus 2 000 trajectoires) : outil d'exploration.
 
 ## Interface
@@ -130,6 +130,21 @@ scripts/         téléchargement de l'historique BTC/EUR quotidien (Bitstamp)
 - **Chiffre héros** : chaque écran commence par la phrase-clé (seuil de rupture, pire scénario, meilleure protection…).
 - **Graphiques** : [Apache ECharts](https://echarts.apache.org) (licence Apache 2.0), rendu SVG imprimable ; repli sur des graphiques SVG maison si la bibliothèque ne se charge pas.
 
+### Version de décembre 2026 (relecture critique, 7 points)
+
+| Point | Ce qui a changé |
+|---|---|
+| L'exemple ne montrait aucun risque | Exemple par défaut avec une vraie tension : capitaux propres 1,5 M€, 30 % des revenus liés au bitcoin. |
+| Spécificité Melanion absente | **Double peine** : nouveau paramètre `part_revenus_btc` (0 par défaut dans le moteur : résultats antérieurs inchangés). Revenus = résultat hors bitcoin + frais généraux ; la part liée suit le cours du mois, les frais restent fixes. Le site compare toujours avec et sans ce lien, sur les mêmes trajectoires. |
+| Premier chargement lent | Résultats des hypothèses par défaut précalculés au déploiement (`scripts/precalcul.py`, même moteur), affichés avant le chargement de Pyodide ; vérification champ par champ des paramètres (`site/data/parametres_defaut.json`). Téléchargements du moteur en parallèle. |
+| Onglets d'analyse en tableaux | Un graphique par onglet (barres des stress, carte de chaleur, point bas par protection, courbes par allocation) ; tableaux repliés en mode Simplifié ; recalcul automatique si les hypothèses ont changé. |
+| Esthétique | Vue d'ensemble plus courte (graphique des fonds propres dans le bloc principal) ; position saisie en quantité + prix de revient moyen en Simplifié ; curseurs logarithmiques pour les montants ; « < 0,1 % » au lieu de « 0 % » ; identité visuelle. |
+| Tests d'interface hors CI | `tests_interface/` : la page réelle dans jsdom, ECharts réel, moteur réel en CPython ; lancés par GitHub Actions (parcours complet et premier affichage précalculé). |
+| Pas de récit | **Mode présentation** (bouton « Présenter », 5 écrans, flèches du clavier) et note de démarche [`DEMARCHE.md`](DEMARCHE.md). |
+
+Erreur trouvée en route : avec un patrimoine final négatif, le rendement annualisé des politiques valait NaN (JSON
+invalide côté navigateur). Il vaut désormais -100 % ; test ajouté.
+
 ## Déploiement
 
 Le workflow `Site` lance les tests, télécharge l'historique, assemble `site/` et le moteur, puis publie
@@ -137,7 +152,10 @@ sur GitHub Pages (chaque push sur `main` et chaque lundi).
 
 ```bash
 pip install numpy pytest
-pytest -q
+pytest -q                                   # moteur
+cd tests_interface && npm ci && cd ..       # interface (jsdom, ECharts)
+python tests_interface/historique_test.py /tmp/h.csv
+node tests_interface/test.js /tmp/h.csv
 ```
 
 Cas de test : l'exemple des 3 BTC publié par Fiduciaire Yadan, en lecture du texte

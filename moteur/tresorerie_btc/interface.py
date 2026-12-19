@@ -76,6 +76,7 @@ def _parametres(d: dict, **remplacements) -> Parametres:
         conversion_tresorerie=float(d.get("conversion_tresorerie", 1.0)),
         profil_flux=d.get("profil_flux", "mensuel"),
         autres_actifs_eligibles=float(d.get("autres_actifs_eligibles", 0.0)),
+        part_revenus_btc=float(d.get("part_revenus_btc", 0.0)),
         couverture=_couverture(cv),
     )
     valeurs.update(remplacements)
@@ -204,6 +205,7 @@ def lancer(params_json: str) -> str:
         },
         "comparaison": comparaison,
         "protections": protections,
+        "double_peine": _double_peine(p, cours, float(d["cours_depart"]), res) if p.part_revenus_btc > 0 else None,
     })
 
 
@@ -304,7 +306,8 @@ def apercu(params_json: str) -> str:
         "proba_sous_minimum": float(r["sous_minimum"].any(axis=1).mean()),
         "marge_mediane_fin": float(np.median(r["marge_reglementaire"][:, -1])),
         "marge_min_p5": float(np.percentile(marge_min, 5)),
-        "proba_vente_forcee": float((forcees > 0).mean()),
+        "proba_vente_forcee": float((forcees > 0).reshape(cours.shape[0], -1).any(axis=1).mean()),
+        "histogramme_marge_min": _histogramme(marge_min),
         "drawdown_p95": float(np.percentile(r["drawdown_tresorerie"], 95)),
         "drawdown_median": float(np.median(r["drawdown_tresorerie"])),
         "fonds_propres": _quantiles(np.concatenate([np.full((cours.shape[0], 1), p.capitaux_propres - p.deductions_prudentielles),
@@ -312,4 +315,20 @@ def apercu(params_json: str) -> str:
         "stress": scenarios_stress(p, s0, chocs),
         "inverse": stress_inverse(p, s0, precision=0.005)["seuils"],
         "situation_initiale": situation_initiale(p, s0),
+        "double_peine": _double_peine(p, cours, s0, r) if p.part_revenus_btc > 0 else None,
     })
+
+
+def _double_peine(p: Parametres, cours, s0: float, avec: dict) -> dict:
+    """Effet du lien entre revenus et cours du bitcoin : mêmes trajectoires, part liée ramenée à 0."""
+    from dataclasses import replace as _replace
+    q = _replace(p, part_revenus_btc=0.0)
+    sans = simuler(q, cours)
+
+    def mesure(r, par):
+        bas = stress_inverse(par, s0, precision=0.005)["seuils"]["minimum"]["baisse"]
+        return {"proba_sous_minimum": float(r["sous_minimum"].any(axis=1).mean()),
+                "marge_min_p5": float(np.percentile(r["marge_reglementaire"].min(axis=1), 5)),
+                "resultat_hors_btc_p5": float(np.percentile(r["resultat_hors_btc"][:, 0], 5)),
+                "seuil": None if bas is None else bas["choc"]}
+    return {"part": p.part_revenus_btc, "avec": mesure(avec, p), "sans": mesure(sans, q)}

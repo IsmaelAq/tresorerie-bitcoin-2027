@@ -1,0 +1,75 @@
+{
+  "annee_depart": 2026,
+  "lots": [
+    [
+      25,
+      60000
+    ],
+    [
+      15,
+      110000
+    ]
+  ],
+  "methode": "CUMP",
+  "tresorerie_eur": 600000,
+  "capitaux_propres": 1500000,
+  "deductions_prudentielles": 0,
+  "frais_generaux": 1600000,
+  "encours_geres": 400000000,
+  "statut": "FIA_OPCVM",
+  "encours_fia": 0,
+  "assurance_rc_pro": true,
+  "provision_ouverture": true,
+  "base_fiscale_b_ouverture": "valeur_venale",
+  "conversion_tresorerie": 1,
+  "profil_flux": "mensuel",
+  "autres_actifs_eligibles": 0,
+  "resultat_hors_btc": 300000,
+  "part_revenus_btc": 0.3,
+  "cours_depart": 9392,
+  "taux_is": 0.25,
+  "taux_reduit_pme": false,
+  "plafond_taux_reduit": 42500,
+  "contribution_sociale": true,
+  "lecture_fiscale": "A",
+  "provision_deductible": false,
+  "deficit_reporte": 0,
+  "tresorerie_minimum": 0,
+  "frais_cession": 0.002,
+  "vente_volontaire": 0,
+  "mois_paiement_is": 5,
+  "n_exercices": 3,
+  "scenario": {
+    "modele": "historique",
+    "n_trajectoires": 5000,
+    "graine": 2027,
+    "mois_par_bloc": 3,
+    "tendance_historique": 0,
+    "derive": 0,
+    "volatilite": 0.5,
+    "intensite_sauts": 2,
+    "moyenne_saut": -0.1,
+    "ecart_saut": 0.15
+  },
+  "couverture": {
+    "strategie": "aucune",
+    "strategie_affichee": "collar",
+    "part": 0.5,
+    "k_put": 0.8,
+    "k_call": 1.3,
+    "volatilite": 0.55,
+    "taux": 0.02,
+    "frais_transaction": 0.0025,
+    "collateral": 0,
+    "comptabilite_couverture": false,
+    "reglement": "especes",
+    "efficacite": 1
+  },
+  "optimisation": {
+    "contrainte": "proba_sous_minimum",
+    "cout": "economique",
+    "limite": 0.05
+  },
+  "choc_journal": -0.5,
+  "choc_personnalise": -0.5
+}

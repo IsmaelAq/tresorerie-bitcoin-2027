@@ -310,3 +310,52 @@ def test_apercu_coherent_avec_le_calcul_complet():
     assert a["stress"]["direct"]["marge_reglementaire"] == pytest.approx(direct["marge_reglementaire"])
     assert a["inverse"]["minimum"]["baisse"] is None
     assert len(a["fonds_propres"]["50"]) == 4
+
+
+# ------------------------------------------------- revenus liés au bitcoin ----
+
+def test_revenus_lies_au_bitcoin_cours_constant():
+    p = Parametres(**EXEMPLE, part_revenus_btc=0.6)
+    chemin = trajectoire_choc(COURS, 0.0, mois_necessaires(p))[None, :]
+    assert simuler(p, chemin)["resultat_hors_btc"][0, 0] == pytest.approx(300_000)
+
+
+def test_revenus_lies_au_bitcoin_baisse():
+    p = Parametres(**EXEMPLE, part_revenus_btc=0.6)
+    chemin = trajectoire_choc(COURS, -0.5, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    revenus = 300_000 + 1_600_000
+    indice_moyen = 1 - 0.5 * np.mean(np.arange(1, 13) / 12)        # baisse linéaire sur 12 mois
+    attendu = revenus * (0.4 + 0.6 * indice_moyen) - 1_600_000
+    assert r["resultat_hors_btc"][0, 0] == pytest.approx(attendu)
+    sans = simuler(replace(p, part_revenus_btc=0.0), chemin)
+    assert r["marge_reglementaire"][0, 0] < sans["marge_reglementaire"][0, 0]
+    # la trésorerie encaisse ce résultat (conversion 100 %, mensuel)
+    assert r["tresorerie"][0, 0] - sans["tresorerie"][0, 0] == pytest.approx(attendu - 300_000)
+
+
+def test_double_peine_rapproche_le_seuil():
+    p = Parametres(**dict(EXEMPLE, capitaux_propres=1_300_000.0))
+    lie = stress_inverse(replace(p, part_revenus_btc=0.6), COURS)["seuils"]["minimum"]["baisse"]
+    seul = stress_inverse(p, COURS)["seuils"]["minimum"]["baisse"]
+    assert lie is not None and (seul is None or lie["choc"] > seul["choc"])
+
+
+def test_profil_trimestriel_encaisse_le_cumul():
+    p = Parametres(**EXEMPLE, part_revenus_btc=0.5, profil_flux="trimestriel")
+    chemin = trajectoire_choc(COURS, -0.3, mois_necessaires(p))[None, :]
+    r = simuler(p, chemin)
+    mensuel = simuler(replace(p, profil_flux="mensuel"), chemin)
+    assert r["tresorerie"][0, 0] == pytest.approx(mensuel["tresorerie"][0, 0])
+
+
+def test_politiques_sans_nan_si_patrimoine_negatif():
+    """Une trajectoire qui finit à découvert donne -100 %, pas NaN (JSON invalide côté navigateur)."""
+    import json
+    from tresorerie_btc import interface
+    d = {"lots": [[25, 60000], [15, 110000]], "tresorerie_eur": 50000, "capitaux_propres": 300000, "frais_generaux": 3000000,
+         "resultat_hors_btc": -800000, "part_revenus_btc": 0.9, "encours_geres": 4e8, "cours_depart": 42844, "n_exercices": 3,
+         "scenario": {"modele": "sauts", "n_trajectoires": 500, "graine": 1, "volatilite": 0.9}, "couverture": {"strategie": "aucune"}}
+    texte = interface.politiques(json.dumps(d))
+    assert "NaN" not in texte
+    assert min(x["rendement_p5"] for x in json.loads(texte)["politiques"]) >= -1.0

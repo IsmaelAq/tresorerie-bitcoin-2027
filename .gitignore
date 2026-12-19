@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 .pytest_cache/
 _site/
+tests_interface/node_modules/
+site/data/precalcul.json

@@ -362,7 +362,8 @@ def comparer_politiques(p: Parametres, cours: np.ndarray, allocations=(0.0, 0.1,
     def mesurer(nom, q, allocation):
         r = simuler(q, cours)
         final = r["tresorerie"][:, -1] + r["valeur_venale"][:, -1]
-        rendement = (final / total) ** (1.0 / E) - 1.0
+        # Patrimoine final négatif (trésorerie à découvert après épuisement du bitcoin) : perte totale, -100 %.
+        rendement = np.where(final > 0, (np.maximum(final, 1e-12) / total) ** (1.0 / E) - 1.0, -1.0)
         forcees = r["ventes_impot"] + r["ventes_options"] + r["ventes_exploitation"]
         avec = forcees > 0
         return {

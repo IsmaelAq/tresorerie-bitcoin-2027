@@ -54,7 +54,7 @@ def _indicateurs(res: dict, k: int = 0, resultat_hors_btc: float = 0.0) -> list:
             "valeur_btc": g("valeur_venale"),
             "tresorerie_cloture": g("tresorerie"),
             "valeur_portefeuille": g("valeur_venale") + g("tresorerie"),
-            "resultat_hors_btc": resultat_hors_btc,
+            "resultat_hors_btc": g("resultat_hors_btc"),
             "ecart_evaluation": g("valeur_venale") - g("cout"),
             "provision": g("provision"),
             "resultat_comptable": g("resultat_comptable_av_is"),

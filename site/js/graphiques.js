@@ -308,3 +308,75 @@ function grapheProfil(conteneur, c, prime, frais, textes) {
   conteneur.setAttribute("aria-label", textes.libelle);
   return g;
 }
+
+/* ---------- Graphiques des onglets d'analyse (ECharts seulement : sans la bibliothèque, le tableau reste) ---------- */
+/* Barres : categories, series [{nom, valeurs, couleur?(v)}], horizontal. */
+function grapheBarres(conteneur, opts) {
+  if (!window.echarts) { conteneur.hidden = true; return null; }
+  const horiz = !!opts.horizontal;
+  const g = ecInit(conteneur, opts.hauteur || Math.max(220, horiz ? 44 * opts.categories.length + 60 : 280));
+  const axeCat = { type: "category", data: opts.categories, ...AXE, splitLine: { show: false },
+    axisLabel: { ...AXE.axisLabel, fontFamily: POLICE, fontSize: 12, color: COULEURS.encre, width: horiz ? 170 : 90, overflow: "truncate", interval: 0 } };
+  const axeVal = { type: "value", ...AXE, axisLabel: { ...AXE.axisLabel, formatter: (v) => opts.format(v), hideOverlap: true } };
+  g.setOption({
+    animationDuration: 600,
+    legend: opts.series.length > 1 ? { top: 0, textStyle: { fontFamily: POLICE, color: COULEURS.gris }, itemWidth: 12, itemHeight: 8 } : undefined,
+    grid: { left: 8, right: 24, top: opts.series.length > 1 ? 30 : horiz && opts.repere ? 28 : 12, bottom: 8, containLabel: true },
+    xAxis: horiz ? axeVal : axeCat, yAxis: horiz ? { ...axeCat, inverse: true } : axeVal,
+    tooltip: { trigger: "axis", ...BULLE, axisPointer: { type: "shadow" },
+      formatter: (ps) => `<b>${ps[0].name}</b>` + ps.map((p) => `<br>${p.seriesName ? p.seriesName + " : " : ""}${opts.format(p.value)}`).join("") },
+    series: opts.series.map((s, k) => ({
+      name: s.nom, type: "bar", barMaxWidth: 34, data: s.valeurs.map((v) => ({ value: v,
+        itemStyle: { color: s.couleur ? s.couleur(v) : [COULEURS.nuit, COULEURS.turquoise, COULEURS.orange][k % 3], borderRadius: horiz ? [0, 3, 3, 0] : [3, 3, 0, 0] } })),
+      label: opts.etiquettes ? { show: true, position: horiz ? "right" : "top", formatter: (p) => opts.format(p.value), fontFamily: MONO, fontSize: 11, color: COULEURS.encre } : undefined,
+      markLine: k === 0 && opts.repere ? { symbol: "none", silent: true, data: [{ [horiz ? "xAxis" : "yAxis"]: opts.repere.valeur,
+        lineStyle: { color: COULEURS.rouge, width: 1.5 }, label: { formatter: opts.repere.texte, color: COULEURS.rouge, fontFamily: POLICE, fontWeight: 600,
+          position: horiz ? "start" : "insideEndTop" } }] } : undefined,
+    })),
+  }, true);
+  conteneur.setAttribute("role", "img"); conteneur.setAttribute("aria-label", opts.libelle);
+  return g;
+}
+/* Lignes à deux axes : x numériques (catégories), series [{nom, valeurs, format, axe: 0|1, couleur}]. */
+function grapheLignes(conteneur, opts) {
+  if (!window.echarts) { conteneur.hidden = true; return null; }
+  const g = ecInit(conteneur, opts.hauteur || 300);
+  const axes = [0, 1].filter((a) => opts.series.some((s) => (s.axe || 0) === a));
+  g.setOption({
+    animationDuration: 600,
+    legend: { top: 0, textStyle: { fontFamily: POLICE, color: COULEURS.gris }, itemWidth: 14, itemHeight: 8 },
+    grid: { left: 8, right: 8, top: 34, bottom: 8, containLabel: true },
+    xAxis: { type: "category", data: opts.x, ...AXE, splitLine: { show: false }, name: opts.nomX, nameLocation: "middle", nameGap: 26,
+      nameTextStyle: { color: COULEURS.gris, fontFamily: POLICE } },
+    yAxis: axes.map((a) => ({ type: "value", ...AXE, splitLine: { show: a === 0, ...AXE.splitLine },
+      axisLabel: { ...AXE.axisLabel, formatter: (v) => opts.series.find((s) => (s.axe || 0) === a).format(v) } })),
+    tooltip: { trigger: "axis", ...BULLE, formatter: (ps) => `<b>${ps[0].name}</b>` + ps.map((p) => `<br>${p.seriesName} : ${opts.series[p.seriesIndex].format(p.value)}`).join("") },
+    series: opts.series.map((s) => ({ name: s.nom, type: "line", yAxisIndex: axes.indexOf(s.axe || 0), data: s.valeurs, smooth: false,
+      symbol: "circle", symbolSize: 6, lineStyle: { width: 2.5, color: s.couleur }, itemStyle: { color: s.couleur },
+      markLine: s.repereX != null ? { symbol: "none", silent: true, data: [{ xAxis: s.repereX, lineStyle: { color: COULEURS.gris, type: "dashed" },
+        label: { formatter: s.repereTexte || "", color: COULEURS.gris, fontFamily: POLICE } }] } : undefined })),
+  }, true);
+  conteneur.setAttribute("role", "img"); conteneur.setAttribute("aria-label", opts.libelle);
+  return g;
+}
+/* Carte de chaleur : lignes × colonnes, valeurs[i][j], échelle divergente autour de 0. */
+function grapheChaleur(conteneur, opts) {
+  if (!window.echarts) { conteneur.hidden = true; return null; }
+  const g = ecInit(conteneur, opts.hauteur || 40 * opts.lignes.length + 90);
+  const donnees = [];
+  opts.valeurs.forEach((l, i) => l.forEach((v, j) => donnees.push([j, i, v])));
+  const vals = donnees.map((d) => d[2]), m = Math.max(...vals.map(Math.abs), 1);
+  g.setOption({
+    animationDuration: 400,
+    grid: { left: 8, right: 8, top: 8, bottom: 50, containLabel: true },
+    xAxis: { type: "category", data: opts.colonnes, ...AXE, splitArea: { show: false }, name: opts.nomX, nameLocation: "middle", nameGap: 28,
+      nameTextStyle: { color: COULEURS.gris, fontFamily: POLICE } },
+    yAxis: { type: "category", data: opts.lignes, ...AXE, name: opts.nomY, nameTextStyle: { color: COULEURS.gris, fontFamily: POLICE } },
+    visualMap: { min: -m, max: m, show: false, inRange: { color: [COULEURS.rouge, "#F4C7C3", "#F7F8FA", COULEURS.turquoiseClair, COULEURS.turquoise] } },
+    tooltip: { ...BULLE, formatter: (p) => `${opts.nomY} ${opts.lignes[p.value[1]]} · ${opts.nomX} ${opts.colonnes[p.value[0]]}<br><b>${opts.format(p.value[2])}</b>` },
+    series: [{ type: "heatmap", data: donnees, label: { show: true, formatter: (p) => opts.format(p.value[2]), fontFamily: MONO, fontSize: 10, color: COULEURS.encre },
+      itemStyle: { borderColor: "#fff", borderWidth: 2, borderRadius: 3 } }],
+  }, true);
+  conteneur.setAttribute("role", "img"); conteneur.setAttribute("aria-label", opts.libelle);
+  return g;
+}

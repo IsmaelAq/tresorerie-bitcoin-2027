@@ -15,3 +15,25 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install numpy pytest
       - run: pytest -q
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install numpy
+      - name: Dépendances (jsdom, ECharts)
+        working-directory: tests_interface
+        run: npm ci
+      - name: Historique synthétique
+        run: python tests_interface/historique_test.py /tmp/historique.csv
+      - name: Parcours complet (moteur chargé)
+        run: node tests_interface/test.js /tmp/historique.csv
+      - name: Premier affichage à partir du précalcul
+        run: |
+          python scripts/precalcul.py --csv /tmp/historique.csv --sortie /tmp/precalcul.json
+          node tests_interface/test.js /tmp/historique.csv --precalcul /tmp/precalcul.json

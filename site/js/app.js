@@ -2,7 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const CLES = { brouillon: "tb27.brouillon.v2", simulations: "tb27.simulations.v2", prefs: "tb27.prefs.v2" };
+const CLES = { brouillon: "tb27.brouillon.v3", simulations: "tb27.simulations.v2", prefs: "tb27.prefs.v2" };
 const stock = {
   lire(cle, defaut) { try { const v = localStorage.getItem(cle); return v ? JSON.parse(v) : defaut; } catch (_) { return defaut; } },
   ecrire(cle, valeur) { try { localStorage.setItem(cle, JSON.stringify(valeur)); } catch (_) { /* stockage indisponible */ } },
@@ -13,9 +13,10 @@ const ANNEE = 2026;
 /* type : eur | pct | num | int | select | bool | lots ; etape : 1-3 dans l'assistant (null : hors assistant) */
 const SCHEMA = [
   { id: "statut", type: "select", def: "FIA_OPCVM", options: ["FIA", "OPCVM", "FIA_OPCVM"], etape: 1, cat: "reglementaire", niveau: "essentiel", recharge: true },
-  { id: "capitaux_propres", type: "eur", def: 2500000, etape: 1, cat: "societe", niveau: "essentiel", aide: true },
+  { id: "capitaux_propres", type: "eur", def: 1500000, etape: 1, cat: "societe", niveau: "essentiel", aide: true },
   { id: "frais_generaux", type: "eur", def: 1600000, etape: 1, cat: "societe", niveau: "essentiel", aide: true, min: 0 },
   { id: "encours_geres", type: "eur", def: 400000000, etape: 1, cat: "societe", niveau: "essentiel", aide: true, min: 0 },
+  { id: "part_revenus_btc", type: "pct", def: 30, etape: 1, cat: "societe", niveau: "essentiel", aide: true, min: 0, max: 100, pas: 5 },
   { id: "resultat_hors_btc", type: "eur", def: 300000, etape: 1, cat: "societe", niveau: "avance", aide: true },
   { id: "conversion_tresorerie", type: "pct", def: 100, etape: 1, cat: "liquidite", niveau: "avance", aide: true, min: 0, max: 100, pas: 5 },
   { id: "profil_flux", type: "select", def: "mensuel", options: ["mensuel", "trimestriel", "annuel"], etape: 1, cat: "liquidite", niveau: "avance" },
@@ -97,7 +98,7 @@ const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<
 let worker = null, prochainId = 1;
 const attentes = new Map();
 function demarrerMoteur() {
-  worker = new Worker("js/worker.js?v=12");
+  worker = new Worker("js/worker.js?v=13");
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === "etat") afficherEtat(t(m.cle));
@@ -144,7 +145,7 @@ function parametresMoteur() {
     frais_generaux: n(p.frais_generaux), encours_geres: n(p.encours_geres), statut: p.statut, encours_fia: n(p.encours_fia),
     assurance_rc_pro: !!p.assurance_rc_pro, provision_ouverture: p.provision_ouverture !== false,
     base_fiscale_b_ouverture: p.base_fiscale_b_ouverture || "valeur_venale", conversion_tresorerie: n(p.conversion_tresorerie ?? 100) / 100,
-    profil_flux: p.profil_flux || "mensuel", autres_actifs_eligibles: n(p.autres_actifs_eligibles || 0), resultat_hors_btc: n(p.resultat_hors_btc), cours_depart: n(p.cours_depart),
+    profil_flux: p.profil_flux || "mensuel", autres_actifs_eligibles: n(p.autres_actifs_eligibles || 0), resultat_hors_btc: n(p.resultat_hors_btc), part_revenus_btc: n(p.part_revenus_btc ?? 0) / 100, cours_depart: n(p.cours_depart),
     taux_is: n(p.taux_is) / 100, taux_reduit_pme: !!p.taux_reduit_pme, plafond_taux_reduit: n(p.plafond_taux_reduit),
     contribution_sociale: !!p.contribution_sociale, lecture_fiscale: p.lecture_fiscale, provision_deductible: !!p.provision_deductible,
     deficit_reporte: n(p.deficit_reporte), tresorerie_minimum: n(p.tresorerie_minimum), frais_cession: n(p.frais_cession) / 100,
@@ -195,7 +196,7 @@ function libelle(f) { return t("p." + f.id); }
 function champ(f, opts = {}) {
   const p = etat.params;
   if (f.si && !f.si(p)) return null;
-  if (f.type === "lots") return champLots();
+  if (f.type === "lots") return etat.mode === "expert" ? champLots() : champPosition();
   const id = "f-" + f.id;
   if (f.type === "bool") {
     const l = document.createElement("label");
@@ -215,15 +216,16 @@ function champ(f, opts = {}) {
   const borne = opts.curseur && CURSEURS[f.id];
   if (f.type === "eur") {
     html += `<span class="montant"><input type="text" id="${id}" inputmode="decimal" autocomplete="off" spellcheck="false"><span class="unite">€</span></span>`;
-    if (borne) html += `<input type="range" class="curseur" min="${borne[0]}" max="${Math.max(borne[1], Number(p[f.id]) || 0)}" step="${borne[2]}" aria-label="${echapper(libelle(f))}">`;
+    const echelle = borne ? echelleCurseur(f.id, Number(p[f.id]) || 0) : null;
+    if (borne) html += `<input type="range" class="curseur" min="${echelle.min}" max="${echelle.max}" step="${echelle.pas}" aria-label="${echapper(libelle(f))}">`;
     if (aide) html += `<small class="aide-texte">${echapper(aide)}</small>`;
     l.innerHTML = html;
     const e = l.querySelector("input[type=text]"), c = l.querySelector("input[type=range]");
     e.value = montantTexte(p[f.id]);
-    if (c) c.value = p[f.id];
-    e.addEventListener("input", () => { const v = lireMontant(e.value); if (!isNaN(v)) { if (c) c.value = v; changer(f, v); } else if (e.value.trim() === "") changer(f, ""); });
+    if (c) c.value = echelle.vers(Number(p[f.id]) || 0);
+    e.addEventListener("input", () => { const v = lireMontant(e.value); if (!isNaN(v)) { if (c) c.value = echelle.vers(v); changer(f, v); } else if (e.value.trim() === "") changer(f, ""); });
     e.addEventListener("blur", () => { e.value = montantTexte(p[f.id]); });
-    if (c) c.addEventListener("input", () => { const v = Number(c.value); e.value = montantTexte(v); changer(f, v); });
+    if (c) c.addEventListener("input", () => { const v = echelle.depuis(Number(c.value)); e.value = montantTexte(v); changer(f, v); });
     return l;
   }
   if (f.type === "select") {
@@ -231,13 +233,16 @@ function champ(f, opts = {}) {
   } else {
     const attrs = [f.min != null ? `min="${f.min}"` : "", f.max != null ? `max="${f.max}"` : "", `step="${f.pas ?? (f.type === "eur" ? 1000 : 1)}"`].join(" ");
     html += `<input type="number" id="${id}" ${attrs} inputmode="decimal">`;
+    if (borne && f.type === "pct") html += `<input type="range" class="curseur" min="${borne[0]}" max="${borne[1]}" step="${borne[2]}" aria-label="${echapper(libelle(f))}">`;
   }
   if (aide) html += `<small class="aide-texte">${echapper(aide)}</small>`;
   l.innerHTML = html;
   const e = l.querySelector("select, input");
   e.value = p[f.id];
   if (f.type === "select") e.addEventListener("change", () => changer(f, e.value));
-  else e.addEventListener("input", () => changer(f, e.value === "" ? "" : Number(e.value)));
+  else e.addEventListener("input", () => { const c = l.querySelector("input[type=range]"); if (c && e.value !== "") c.value = e.value; changer(f, e.value === "" ? "" : Number(e.value)); });
+  const cp = l.querySelector("input[type=range]");
+  if (cp && f.type === "pct") { cp.value = p[f.id]; cp.addEventListener("input", () => { e.value = cp.value; changer(f, Number(cp.value)); }); }
   return l;
 }
 function aideCours() {
@@ -268,6 +273,29 @@ function champLots() {
   ajout.type = "button"; ajout.className = "btn secondaire petit"; ajout.textContent = t("p.lots.ajouter");
   ajout.addEventListener("click", () => { lots.push([1, Math.round(Number(etat.params.cours_depart) || 80000)]); apresChangement(true); });
   box.appendChild(ajout);
+  return box;
+}
+function champPosition() {
+  const box = document.createElement("div");
+  box.className = "position-simple";
+  const d = derives();
+  box.innerHTML = `<label class="champ"><span class="libelle">${t("p.position.quantite")}</span>
+      <span class="montant"><input type="text" id="f-quantite" inputmode="decimal" autocomplete="off"><span class="unite">BTC</span></span></label>
+    <label class="champ"><span class="libelle">${t("p.position.pru")}<span class="info" tabindex="0" role="note" aria-label="${echapper(t("p.position.aide"))}" data-tip="${echapper(t("p.position.aide"))}">i</span></span>
+      <span class="montant"><input type="text" id="f-pru" inputmode="decimal" autocomplete="off"><span class="unite">€</span></span></label>
+    ${etat.params.lots.length > 1 ? `<small class="note-lots">${t("p.position.lots", { n: etat.params.lots.length })}</small>` : ""}`;
+  const iq = box.querySelector("#f-quantite"), ip = box.querySelector("#f-pru");
+  iq.value = montantTexte(d.q); ip.value = montantTexte(Math.round(d.pru));
+  const maj = () => {
+    const q = lireMontant(iq.value), c = lireMontant(ip.value);
+    if (!(q > 0) || !(c > 0)) return;
+    etat.params.lots = [[q, c]];
+    const n = box.querySelector(".note-lots"); if (n) n.remove();
+    apresChangement(false);
+  };
+  iq.addEventListener("input", maj); ip.addEventListener("input", maj);
+  iq.addEventListener("blur", () => { iq.value = montantTexte(derives().q); });
+  ip.addEventListener("blur", () => { ip.value = montantTexte(Math.round(derives().pru)); });
   return box;
 }
 function changer(f, valeur) {
@@ -327,7 +355,13 @@ function afficherVue(cible) {
   rendreVue(vue);
   if (change) window.scrollTo({ top: 0 });
 }
-window.addEventListener("hashchange", () => afficherVue(location.hash.slice(1)));
+function suivreAncre() {
+  const h = location.hash.slice(1);
+  if (h === "presentation") { if (typeof ouvrirPresentation === "function") ouvrirPresentation(); return; }
+  if (typeof fermerPresentation === "function" && !$("presentation").hidden) fermerPresentation();
+  afficherVue(h);
+}
+window.addEventListener("hashchange", suivreAncre);
 function aller(cible) { if (location.hash !== "#" + cible) location.hash = cible; else afficherVue(cible); }
 
 function rendreVue(vue) {
@@ -498,7 +532,7 @@ function bulleQuantiles(q, i, titre, format) {
   return `<b>${titre}</b><br>95 % ${format(q["95"][i])}<br>75 % ${format(q["75"][i])}<br><b>${t("commun.mediane")} ${format(q["50"][i])}</b><br>25 % ${format(q["25"][i])}<br>5 % ${format(q["5"][i])}`;
 }
 /* ---------- Vue d'ensemble : hypothèses à gauche, résultats en quatre questions à droite ---------- */
-const CHAMPS_TABLEAU = ["capitaux_propres", "frais_generaux", "encours_geres", "lots", "cours_depart", "tresorerie_eur", "n_exercices", "lecture_fiscale"];
+const CHAMPS_TABLEAU = ["capitaux_propres", "frais_generaux", "encours_geres", "part_revenus_btc", "lots", "cours_depart", "tresorerie_eur", "n_exercices", "lecture_fiscale"];
 const CHAMPS_TABLEAU_AVANCE = ["statut", "resultat_hors_btc", "modele", "n_trajectoires"];
 function situationLocale() {
   const d = derives(), ex = etat.exigence, p = etat.params;
@@ -549,7 +583,8 @@ function rendreTableau() {
         <button type="button" class="btn secondaire petit" id="res-rapport">${t("res.exporter")}</button>
         <button type="button" class="btn petit" id="res-rapport-court">${t("res.exporter_court")}</button></div>` : ""}</div>
       ${r && r.couverture_theorique ? `<p class="avertissement" style="margin:0 0 16px"><b>${t("couv.theorique.titre")}</b>${t("couv.theorique")}</p>` : ""}
-      <section class="hero" id="hero"></section>
+      <section class="hero" id="hero"><div class="hero-texte" id="hero-texte"></div>
+        <div class="hero-graphe"><div class="graphe-entete"><h3>${t("res.g.capital")}</h3><span>${t("tb.g.capital.leg")}</span></div><div id="g-capital"></div></div></section>
       <section class="question"><h2><span class="num">1</span>${t("tb.q1")}</h2><div id="q-situation"></div></section>
       <section class="question"><h2><span class="num">2</span>${t("tb.q2")}</h2><div id="q-risque"></div></section>
       <section class="question"><h2><span class="num">3</span>${t("tb.q3")}</h2>
@@ -566,7 +601,10 @@ function rendreTableau() {
       <div id="q-detail"></div>
     </div></div>`;
   const champs = $("champs-tableau");
-  [...CHAMPS_TABLEAU, ...(avance ? CHAMPS_TABLEAU_AVANCE : [])].forEach((id) => { const c = champ(PAR_ID[id], { curseur: true }); if (c) champs.appendChild(c); });
+  [...CHAMPS_TABLEAU, ...(avance ? CHAMPS_TABLEAU_AVANCE : [])].forEach((id) => {
+    const c = champ(PAR_ID[id], { curseur: true });
+    if (c) champs.appendChild(c);
+  });
   $("lancer-tableau").appendChild(boutonLancer(t(r ? "tb.relancer" : "assistant.lancer"), "btn accent large"));
   const choc = $("choc-direct");
   choc.value = etat.params.choc_direct;
@@ -599,10 +637,7 @@ function rendreTableau() {
       <div class="carte synthese">${resumeTexte(r).map((x) => `<p>${x}</p>`).join("")}<p class="aide" style="margin:0">${t("res.synthese.avert")}</p></div>
       <div class="carte explications" style="margin-top:12px"><h3>${t("res.lire")}</h3><ul>${explications(r).map((x) => `<li>${x}</li>`).join("")}</ul></div></details>
     <details class="repli" ${avance ? "open" : ""}><summary>${t("tb.det.distributions")}</summary>
-      <div class="grille g2">
-        <div class="carte graphe"><div class="graphe-entete"><h3>${t("res.g.cours")}</h3><span>${t("res.g.cours.leg")}</span></div><div id="g-cours"></div></div>
-        <div class="carte graphe"><div class="graphe-entete"><h3>${t("res.g.risque")}</h3><span>${t("res.g.risque.leg")}</span></div><div id="g-risque"></div></div>
-      </div>
+      <div class="carte graphe"><div class="graphe-entete"><h3>${t("res.g.cours")}</h3><span>${t("res.g.cours.leg")}</span></div><div id="g-cours"></div></div>
       <div class="carte graphe" style="margin-top:16px"><div class="graphe-entete"><h3>${t("res.g.resultat")}</h3>
         <label class="aide">${t("res.exercice")} <select id="annee-histo" style="width:auto;min-height:34px;padding:4px 8px">${s.exercices.map((a, i) => `<option value="${i}">${a}</option>`).join("")}</select></label></div>
         <div id="g-resultat"></div><p class="aide" id="g-resultat-note" style="margin:8px 0 0"></p></div>
@@ -620,10 +655,6 @@ function rendreTableau() {
       log: true, libelle: t("res.g.cours"), format: compact, etiquettesX: (i) => libelleAnnee(i, E),
       lignes: [{ valeur: coutMoyen, couleur: COULEURS.nuit, texte: t("tb.prix_revient"), pointille: true }],
       infobulle: (i) => bulleQuantiles(r.eventail_cours, i, moisTexte(i), euros),
-    });
-    grapheHistogramme($("g-risque"), r.histogramme_marge_min, {
-      libelle: t("res.g.risque"), format: compact, seuil: { valeur: 0, texte: t("info.minimum") },
-      couleur: (a, z) => (z <= 0 ? COULEURS.rouge : a < 0.3 * s.minimum_amf ? COULEURS.orange : COULEURS.turquoise),
     });
     const sel = $("annee-histo");
     sel.value = String(etat.anneeHisto);
@@ -648,20 +679,21 @@ function donneesTableau() {
   if (a && (etat.modifie || !r)) {
     return { apercu: true, n: a.n_trajectoires, minimum: a.minimum_amf, seuil: a.seuil_liquide, pMin: a.proba_sous_minimum,
       margeMed: a.marge_mediane_fin, margeP5: a.marge_min_p5, pVente: a.proba_vente_forcee, dd95: a.drawdown_p95, ddMed: a.drawdown_median,
-      fp: a.fonds_propres, stress: a.stress, inverse: a.inverse, E: a.fonds_propres["50"].length - 1 };
+      fp: a.fonds_propres, stress: a.stress, inverse: a.inverse, E: a.fonds_propres["50"].length - 1, histo: a.histogramme_marge_min, dp: a.double_peine };
   }
   if (!r) return null;
   const s = r.synthese, E = s.exercices.length;
   return { apercu: false, n: s.n_trajectoires, minimum: s.minimum_amf, seuil: s.seuil_liquide, pMin: s.proba_sous_minimum,
     margeMed: s.marge_quantiles["50"][E - 1], margeP5: s.marge_min_quantiles[0], pVente: s.proba_vente_forcee,
     dd95: s.drawdown_tresorerie_quantiles[1], ddMed: s.drawdown_tresorerie_quantiles[0], fp: r.fonds_propres,
-    stress: etat.stress && etat.stress.scenarios, inverse: etat.inverse && etat.inverse.seuils, E };
+    stress: etat.stress && etat.stress.scenarios, inverse: etat.inverse && etat.inverse.seuils, E, histo: r.histogramme_marge_min, dp: r.double_peine };
 }
 function majDonneesTableau() {
   if (!$("hero")) return;
   const d = donneesTableau();
   if (!d) {
-    $("hero").innerHTML = `<div class="squelette-hero">${squelette(1, "titre")}${squelette(3, "chiffre")}</div>`;
+    $("hero-texte").innerHTML = `<div class="squelette-hero">${squelette(1, "titre")}${squelette(3, "chiffre")}</div>`;
+    $("g-capital").innerHTML = squelette(1, "graphe");
     $("q-risque").innerHTML = squelette(3, "chiffre") + squelette(1, "graphe");
     $("q3-inverse").innerHTML = squelette(1);
     $("q3-table").innerHTML = squelette(3);
@@ -672,26 +704,31 @@ function majDonneesTableau() {
   const bas = d.inverse && d.inverse.minimum.baisse, haut = d.inverse && d.inverse.minimum.hausse;
   const phrase = !d.inverse ? "" : bas ? t("hero.seuil", { c: pct(-bas.choc, 0), p: compact(bas.cours) }) : t("hero.resiste");
   $("hero").className = "hero " + niv;
-  $("hero").innerHTML = `<p class="sur-titre">${d.apercu ? `<span class="pastille-direct"></span>${t("hero.apercu", { n: nombre(d.n) })}` : t("hero.complet", { n: nombre(d.n), e: d.E })}</p>
+  $("hero-texte").innerHTML = `<p class="sur-titre">${d.apercu ? `<span class="pastille-direct"></span>${t("hero.apercu", { n: nombre(d.n) })}` : t("hero.complet", { n: nombre(d.n), e: d.E })}</p>
     <h2 class="hero-phrase">${phrase}</h2>
     <div class="hero-chiffres">
-      <div><span class="valeur" data-anim="seuil">${bas ? "-" + pct(-bas.choc, 0) : t("hero.aucun")}</span><span class="etiquette">${t("hero.l.seuil")}</span></div>
-      <div class="${niv}"><span class="valeur">${pct(d.pMin)}</span><span class="etiquette">${t("hero.l.pmin", { e: d.E })}</span></div>
-      <div class="${niveau("proba", d.pVente)}"><span class="valeur">${pct(d.pVente)}</span><span class="etiquette">${t("hero.l.pvente")}</span></div>
+      <div><span class="valeur">${bas ? "-" + pct(-bas.choc, 0) : t("hero.aucun")}</span><span class="etiquette">${t(bas ? "hero.l.seuil" : "hero.l.seuil_aucun")}</span></div>
+      <div class="${niv}"><span class="valeur">${proba(d.pMin, d.n)}</span><span class="etiquette">${t("hero.l.pmin", { e: d.E })}</span></div>
+      <div class="${niveau("proba", d.pVente)}"><span class="valeur">${proba(d.pVente, d.n)}</span><span class="etiquette">${t("hero.l.pvente")}</span></div>
     </div>
+    ${blocDoublePeine(d)}
     ${haut ? `<p class="hero-note">${t("tb.inv_hausse", { c: pct(haut.choc, 0) })}</p>` : ""}`;
-  if (!$("q2-kpis")) $("q-risque").innerHTML = `<div class="risque trois" id="q2-kpis"></div>
-    <div class="graphe"><div class="graphe-entete"><h3>${t("res.g.capital")}</h3><span>${t("tb.g.capital.leg")}</span></div><div id="g-capital"></div></div>`;
-  $("q2-kpis").innerHTML = `
-      ${secondaire("res.kpi.marge", compact(d.margeMed), t("tb.marge_txt2"), niveau("marge", { med: d.margeMed, p5: d.margeP5 }, d.minimum))}
-      ${secondaire("tb.k.point_bas", compact(d.margeP5), t("tb.point_bas_txt"), d.margeP5 < 0 ? "eleve" : d.margeP5 < 0.3 * d.minimum ? "modere" : "faible")}
-      ${secondaire("res.kpi.drawdown", pct(d.dd95, 0), t("tb.dd_txt", { med: pct(d.ddMed, 0) }), niveau("dd", d.dd95))}`;
   grapheEventail($("g-capital"), d.fp, {
-    libelle: t("res.g.capital"), format: compact, etiquettesX: (i) => String(ANNEE + i), hauteur: 300,
+    libelle: t("res.g.capital"), format: compact, etiquettesX: (i) => String(ANNEE + i), hauteur: 250,
     couleurs: [COULEURS.bleuClair, "#B7C7E0", COULEURS.nuit],
     lignes: [{ valeur: d.minimum, couleur: COULEURS.rouge, texte: t("info.minimum"), dessous: true, epaisseur: 2 },
              { valeur: d.seuil, couleur: COULEURS.orange, texte: "130 %", pointille: true }],
     infobulle: (i) => bulleQuantiles(d.fp, i, "31/12/" + (ANNEE + i), euros),
+  });
+  if (!$("q2-kpis")) $("q-risque").innerHTML = `<div class="risque trois" id="q2-kpis"></div>
+    <div class="graphe"><div class="graphe-entete"><h3>${t("res.g.risque")}</h3><span>${t("res.g.risque.leg")}</span></div><div id="g-marge-min"></div></div>`;
+  $("q2-kpis").innerHTML = `
+      ${secondaire("res.kpi.marge", compact(d.margeMed), t("tb.marge_txt2"), niveau("marge", { med: d.margeMed, p5: d.margeP5 }, d.minimum))}
+      ${secondaire("tb.k.point_bas", compact(d.margeP5), t("tb.point_bas_txt"), d.margeP5 < 0 ? "eleve" : d.margeP5 < 0.3 * d.minimum ? "modere" : "faible")}
+      ${secondaire("res.kpi.drawdown", pct(d.dd95, 0), t("tb.dd_txt", { med: pct(d.ddMed, 0) }), niveau("dd", d.dd95))}`;
+  if (d.histo) grapheHistogramme($("g-marge-min"), d.histo, {
+    libelle: t("res.g.risque"), format: compact, seuil: { valeur: 0, texte: t("info.minimum") }, hauteur: 220,
+    couleur: (a, z) => (z <= 0 ? COULEURS.rouge : a < 0.3 * d.minimum ? COULEURS.orange : COULEURS.turquoise),
   });
   const inv = d.inverse;
   $("q3-inverse").textContent = !inv ? "" : (bas ? t("tb.inv_seuil", { c: pct(-bas.choc, 0), p: euros(bas.cours) }) : t("tb.inv_jamais"))
@@ -702,6 +739,19 @@ function majDonneesTableau() {
   $("q3-table").innerHTML = `<div class="tableau leger"><table class="donnees"><thead><tr><th scope="col">${t("tb.scenario")}</th><th scope="col">${t("stress.l.choc")}</th><th scope="col">${t("stress.l.provision")}</th><th scope="col">${t("rapc.fpr")}</th><th scope="col">${t("rapc.marge")}</th><th scope="col">${t("stress.l.btc_vendus")}</th></tr></thead>
     <tbody>${["severe", "krach_reprise", "extreme"].map(ligneSc).join("")}</tbody></table></div>`;
   majDirect();
+}
+/* Double peine : les revenus de la société baissent avec le bitcoin. On montre l'effet de ce lien
+   (mêmes trajectoires, part liée ramenée à 0) pour qu'il soit visible et pas noyé dans le résultat. */
+function blocDoublePeine(d) {
+  const dp = d.dp;
+  if (!dp) return "";
+  const seuil = (x) => (x.seuil != null ? "-" + pct(-x.seuil, 0) : t("hero.dp.aucun"));
+  return `<div class="hero-dp"><span class="badge">${t("hero.dp.titre")}</span>
+    <span>${t("hero.dp.texte", { l: pct(dp.part, 0) })}</span>
+    <table><thead><tr><th></th><th>${t("hero.dp.sans")}</th><th>${t("hero.dp.avec", { l: pct(dp.part, 0) })}</th></tr></thead><tbody>
+      <tr><td>${t("hero.dp.seuil")}</td><td>${seuil(dp.sans)}</td><td class="fort">${seuil(dp.avec)}</td></tr>
+      <tr><td>${t("hero.dp.pmin")}</td><td>${proba(dp.sans.proba_sous_minimum, d.n)}</td><td class="fort">${proba(dp.avec.proba_sous_minimum, d.n)}</td></tr>
+    </tbody></table></div>`;
 }
 function majDirect() {
   const box = $("q3-direct");
@@ -743,7 +793,24 @@ async function executerApercu() {
 
 /* ---------- Champs : montants lisibles et curseurs ---------- */
 const CURSEURS = { capitaux_propres: [0, 20e6, 50e3], frais_generaux: [0, 10e6, 50e3], encours_geres: [0, 20e9, 50e6], tresorerie_eur: [0, 10e6, 10e3],
-  cours_depart: [5e3, 250e3, 500], resultat_hors_btc: [-2e6, 5e6, 10e3], deductions_prudentielles: [0, 5e6, 10e3] };
+  cours_depart: [5e3, 250e3, 500], resultat_hors_btc: [-2e6, 5e6, 10e3], deductions_prudentielles: [0, 5e6, 10e3], part_revenus_btc: [0, 100, 5] };
+/* Montants qui couvrent plusieurs ordres de grandeur : curseur logarithmique (400 M€ se règle aussi bien que 4 Md€).
+   Position 0 = 0 € ; ensuite, de bas à haut sur une échelle logarithmique, valeur arrondie à deux chiffres significatifs. */
+const CURSEURS_LOG = { capitaux_propres: [100e3, 50e6], frais_generaux: [100e3, 20e6], encours_geres: [10e6, 50e9], tresorerie_eur: [10e3, 20e6] };
+const arrondi2 = (v) => { if (v <= 0) return 0; const m = Math.pow(10, Math.floor(Math.log10(v)) - 1); return Math.round(v / m) * m; };
+function echelleCurseur(id, valeur) {
+  const lg = CURSEURS_LOG[id];
+  if (!lg) {
+    const b = CURSEURS[id];
+    return { min: b[0], max: Math.max(b[1], valeur), pas: b[2], vers: (v) => v, depuis: (x) => x };
+  }
+  const [bas, haut] = lg, N = 1000, r = Math.log(haut / bas);
+  return { min: 0, max: N, pas: 1,
+    vers: (v) => (v <= 0 ? 0 : Math.max(1, Math.min(N, Math.round(1 + (N - 1) * Math.log(Math.max(v, bas) / bas) / r)))),
+    depuis: (x) => (x <= 0 ? 0 : arrondi2(bas * Math.exp(r * (x - 1) / (N - 1)))) };
+}
+/* Probabilité lisible : avec n trajectoires, « 0 % » veut dire « moins de 1 sur n ». */
+const proba = (p, n) => (p === 0 && n ? "< " + pct(Math.max(1 / n, 0.001), 1) : pct(p));
 function lireMontant(texte) {
   let s = String(texte).trim().toLowerCase().replace(/[\s\u202f\u00a0€]/g, "");
   let m = 1;
@@ -772,6 +839,25 @@ function rendreAnalyse() {
   const h = heroOnglet(etat.onglet);
   $("hero-onglet").innerHTML = h;
   $("hero-onglet").hidden = !h;
+  if (etat.mode !== "expert") replierTableaux($("vue-" + etat.onglet));
+  // Hypothèses modifiées depuis le dernier calcul complet : l'analyse se met à jour toute seule.
+  if (etat.modifie && etat.pret && !etat.calcul) {
+    $("hero-onglet").hidden = false;
+    $("hero-onglet").innerHTML = `<span class="pastille-direct"></span>${t("ana.maj")}`;
+    lancerTout(true);
+  }
+}
+/* En mode Simplifié, le graphique suffit : les tableaux détaillés restent à un clic. */
+function replierTableaux(racine) {
+  if (!racine) return;
+  racine.querySelectorAll(".tableau").forEach((tb) => {
+    if (tb.closest("details") || !tb.querySelector("table")) return;
+    const det = document.createElement("details");
+    det.className = "repli repli-tableau";
+    det.innerHTML = `<summary>${t("ana.voir_tableau")}</summary>`;
+    tb.replaceWith(det);
+    det.appendChild(tb);
+  });
 }
 function heroOnglet(o) {
   const r = etat.resultats;
@@ -904,6 +990,7 @@ function rendreStress() {
   v.innerHTML = `<p class="intro">${t("stress.intro")}</p>
     <div class="actions" style="margin-bottom:16px"><label class="champ" style="max-width:220px"><span>${t("stress.perso")}</span><input type="number" id="choc-perso" step="5" min="-95"></label>
     <button type="button" class="btn accent" id="stress-lancer" style="align-self:flex-end">${t("stress.lancer")}</button></div>
+    <div class="carte graphe" style="margin-bottom:16px"><div class="graphe-entete"><h2 style="margin:0">${t("ana.g.stress")}</h2><span>${t("ana.g.stress.leg")}</span></div><div id="g-stress"></div></div>
     <div class="tableau" id="t-stress" style="margin-bottom:24px"></div>
     <div class="carte" style="margin-bottom:24px" id="c-inverse"></div>
     <details class="repli" ${etat.mode === "expert" ? "open" : ""}><summary>${t("jr.titre")}</summary><div class="carte" id="c-journal"></div></details>`;
@@ -927,6 +1014,14 @@ function rendreStress() {
     } catch (e) { afficherEtat(t("etat.erreur") + e.message, true); } finally { b.disabled = false; }
   });
   $("t-stress").innerHTML = etat.stress ? tableStress(etat.stress) : `<p class="vide" style="padding:20px;margin:0">${t("res.vide")}</p>`;
+  if (etat.stress) {
+    const st = etat.stress.scenarios, noms = ORDRE_STRESS.filter((n) => st[n]);
+    const minimum = etat.exigence ? etat.exigence.minimum : 0;
+    grapheBarres($("g-stress"), { horizontal: true, etiquettes: true, libelle: t("ana.g.stress"), format: compact,
+      categories: noms.map((n) => t("stress." + n)),
+      series: [{ valeurs: noms.map((n) => st[n].marge_reglementaire), couleur: (v) => (v < 0 ? COULEURS.rouge : v < 0.3 * minimum ? COULEURS.orange : COULEURS.turquoise) }],
+      repere: { valeur: 0, texte: t("info.minimum") } });
+  } else $("g-stress").closest(".carte").hidden = true;
 }
 function rendreSensibilite() {
   const v = $("vue-sensibilite");
@@ -943,7 +1038,11 @@ function rendreSensibilite() {
   $("matrice-intro").textContent = t("stress.matrice.intro", { t: euros(m.tresorerie_totale), a: pct(m.allocation_actuelle, 0) });
   const lignes = m.allocations.map((a) => pct(a, 0));
   const cols = m.chocs.map((c) => (c > 0 ? "+" : "") + pct(c, 0));
-  if (etat.vueMatrice === "marge") {
+  if (etat.vueMatrice === "marge" && window.echarts) {
+    grapheChaleur($("matrice"), { lignes, colonnes: cols, valeurs: m.marge, format: compact, libelle: t("stress.vue.marge"),
+      nomX: t("stress.variation"), nomY: t("stress.allocation") });
+    $("matrice-legende").textContent = t("stress.legende.marge");
+  } else if (etat.vueMatrice === "marge") {
     carteChaleur($("matrice"), lignes, cols, m.marge,
       (v) => v < 0 ? { fond: "#F4CFCB", texte: "#7A1810" } : v < 0.3 * minimum ? { fond: "#FBE3C7", texte: "#6E3A07" } : { fond: "#DDF1F0", texte: "#0B4F50" },
       (v) => compact(v), { libelle: t("stress.vue.marge"), coin: `${t("stress.allocation")} \\ ${t("stress.variation")}` });
@@ -965,6 +1064,7 @@ function rendreCouverture() {
   const cote = document.createElement("aside"); cote.className = "cote";
   principal.innerHTML = `<div class="carte graphe"><div class="graphe-entete"><h2 style="margin:0">${t("couv.profil")}</h2><span id="prime-texte"></span></div>
       <div id="g-profil"></div><div class="legende"><span><span class="puce" style="background:#8D96A6"></span>${t("couv.seul")}</span><span><span class="puce" style="background:${COULEURS.turquoise}"></span>${t("couv.avec")}</span></div></div>
+    <div class="carte graphe" id="c-g-protections"><div class="graphe-entete"><h2 style="margin:0">${t("ana.g.couv")}</h2><span>${t("ana.g.couv.leg")}</span></div><div id="g-protections"></div></div>
     <div class="tableau" id="t-protections"></div>
     <details class="repli" ${etat.mode === "expert" ? "open" : ""}><summary>${t("dec.repli")}</summary><div class="tableau" id="t-decomposition"></div></details>
     <details class="repli" ${etat.mode === "expert" || etat.optimisation ? "open" : ""}><summary>${t("opt.titre")}</summary><div class="carte" id="c-optimisation"></div></details>
@@ -980,8 +1080,12 @@ function rendreCouverture() {
   v.appendChild(col);
   majProfil();
   const r = etat.resultats;
-  if (!r) { $("t-protections").innerHTML = `<p style="padding:20px;margin:0">${t("res.vide")}</p>`; return; }
+  if (!r) { $("t-protections").innerHTML = `<p style="padding:20px;margin:0">${t("res.vide")}</p>`; $("c-g-protections").hidden = true; return; }
   const P = r.protections, cols = ["aucune", "puts", "collar", "calls"];
+  grapheBarres($("g-protections"), { etiquettes: true, libelle: t("ana.g.couv"), format: compact, hauteur: 260,
+    categories: cols.map((c) => t("p.strategie." + c)),
+    series: [{ valeurs: cols.map((c) => P[c].marge_min_p5), couleur: (v) => (v < 0 ? COULEURS.rouge : COULEURS.nuit) }],
+    repere: { valeur: 0, texte: t("info.minimum") } });
   const f = { proba_sous_minimum: (x) => pct(x), marge_min_p5: compact, provision_max_p95: compact, proba_vente_forcee: (x) => pct(x), proba_vente_forcee_B: (x) => pct(x),
     proba_vente_reglement_options: (x) => pct(x), proba_livraison_options: (x) => pct(x),
     prime_nette_par_an: euros, frais_par_an: euros, hausse_abandonnee_mediane: euros, drawdown_tresorerie_p95: (x) => pct(x, 0) };
@@ -1314,10 +1418,21 @@ function rendrePolitiques() {
   const essentielles = ["allocation", "rendement_median", "perte_p5", "drawdown_p95", "proba_sous_minimum", "proba_vente_forcee"];
   const cols = etat.mode === "expert" ? toutes : toutes.filter(([k]) => essentielles.includes(k));
   const neg = (k, x) => (k === "perte_p5" || k === "marge_min_p5" || k.startsWith("rendement")) && x < 0 ? "negatif" : "";
-  $("pol-contenu").innerHTML = `<div class="tableau"><table class="donnees"><caption>${t("pol.tableau", { t: euros(pol.tresorerie_totale), n: nombre(pol.n_trajectoires), e: pol.n_exercices })}</caption>
+  const tri = [...pol.politiques].sort((a, b) => a.allocation - b.allocation);
+  const actuelle = tri.find((l) => l.nom === "actuelle");
+  $("pol-contenu").innerHTML = `<div class="carte graphe" style="margin-bottom:16px"><div class="graphe-entete"><h2 style="margin:0">${t("ana.g.pol")}</h2><span>${t("ana.g.pol.leg")}</span></div><div id="g-politiques"></div></div>
+    <div class="tableau"><table class="donnees"><caption>${t("pol.tableau", { t: euros(pol.tresorerie_totale), n: nombre(pol.n_trajectoires), e: pol.n_exercices })}</caption>
     <thead><tr><th scope="col" style="text-align:left">${t("pol.politique")}</th>${cols.map(([k]) => `<th scope="col">${t("pol.h." + k)}</th>`).join("")}</tr></thead>
     <tbody>${pol.politiques.map((l) => `<tr class="${l.nom === "actuelle" ? "fort" : ""}"><td style="text-align:left;font-family:var(--sans)">${l.nom === "actuelle" ? t("pol.actuelle") : l.nom}</td>${cols.map(([k, f]) => `<td class="${neg(k, l[k])}">${f(l[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>
     <p class="aide" style="padding:0 18px 14px;margin:0">${t("pol.note")}</p></div>`;
+  const xs = tri.map((l) => pct(l.allocation, 0) + (l.nom === "actuelle" ? " ●" : ""));
+  grapheLignes($("g-politiques"), { x: xs, nomX: t("pol.h.allocation"), libelle: t("ana.g.pol"),
+    series: [
+      { nom: t("pol.h.rendement_median"), valeurs: tri.map((l) => l.rendement_median), format: (v) => pct(v, 0), couleur: COULEURS.turquoise },
+      { nom: t("pol.h.proba_sous_minimum"), valeurs: tri.map((l) => l.proba_sous_minimum), format: (v) => pct(v, 0), couleur: COULEURS.rouge },
+      { nom: t("pol.h.proba_vente_forcee"), valeurs: tri.map((l) => l.proba_vente_forcee), format: (v) => pct(v, 0), couleur: COULEURS.orange,
+        repereX: actuelle ? xs[tri.indexOf(actuelle)] : null, repereTexte: t("pol.actuelle") },
+    ] });
 }
 
 /* ---------- Rapport exécutif d'une page ---------- */
@@ -1355,7 +1470,46 @@ function exporterRapportCourt() {
 }
 
 /* ---------- Démarrage ---------- */
+/* Premier affichage instantané : pour les hypothèses par défaut, les résultats sont précalculés au déploiement
+   (même moteur Python, mêmes paramètres, vérifiés champ par champ). Le moteur se charge en parallèle. */
+function memesParametres(a, b) {
+  if (a === b) return true;
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a));
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => memesParametres(x, b[i]));
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const ka = Object.keys(a).filter((k) => a[k] !== undefined), kb = Object.keys(b).filter((k) => b[k] !== undefined);
+    return ka.length === kb.length && ka.every((k) => memesParametres(a[k], b[k]));
+  }
+  return false;
+}
+async function chargerPrecalcul() {
+  try {
+    const rep = await fetch("data/precalcul.json", { cache: "no-cache" });
+    if (!rep.ok) return false;
+    const pc = await rep.json();
+    if (etat.resultats || etat.calcul) return false;
+    const brouillon = stock.lire(CLES.brouillon, {}), avant = etat.params;
+    const essai = { ...etat.params, lots: etat.params.lots.map((l) => [...l]) };
+    if (!brouillon.cours_depart) essai.cours_depart = pc.parametres.cours_depart;
+    if (pc.historique && !etat.historique) essai.modele = brouillon.modele || "historique";
+    etat.params = essai;
+    let egal = false;
+    try { egal = memesParametres(parametresMoteur(), pc.parametres); } catch (_) { egal = false; }
+    if (!egal) { etat.params = avant; return false; }
+    Object.assign(etat, { resultats: pc.lancer, stress: pc.stress, inverse: pc.inverse, sensibilite: pc.sensibilite,
+      politiques: pc.politiques, apercu: pc.apercu, exigence: pc.exigence });
+    if (pc.historique && !etat.historique) etat.historique = pc.historique;
+    etat.parametresResultats = JSON.parse(JSON.stringify(etat.params));
+    etat.modifie = false;
+    majInfosDonnees();
+    rendreVue(etat.vue);
+    return true;
+  } catch (_) { return false; }
+}
 afficherEtat(t("etat.chargement"));
 demarrerMoteur();
 rendre();
-afficherVue(location.hash.slice(1) || "tableau");
+suivreAncre();
+if (!location.hash || location.hash === "#presentation") afficherVue("tableau");
+if (location.hash === "#presentation") ouvrirPresentation();
+chargerPrecalcul();

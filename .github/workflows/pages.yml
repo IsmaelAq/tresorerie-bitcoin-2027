@@ -30,6 +30,9 @@ jobs:
       - name: Historique BTC/EUR (Bitstamp)
         continue-on-error: true
         run: python scripts/telecharger_historique.py
+      - name: Précalcul des hypothèses par défaut (premier affichage instantané)
+        continue-on-error: true
+        run: python scripts/precalcul.py
       - name: Assemblage du site
         run: |
           mkdir -p _site/py

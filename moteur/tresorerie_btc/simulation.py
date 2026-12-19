@@ -81,6 +81,9 @@ class Parametres:
     profil_flux: str = "mensuel"                  # "mensuel", "trimestriel" ou "annuel" (fin d'exercice)
     # Autres actifs éligibles au placement des fonds propres (OPC monétaires, dépôts à terme…), hors trésorerie.
     autres_actifs_eligibles: float = 0.0
+    # Part des revenus de la société liée au cours du bitcoin (commissions sur des encours en bitcoin) :
+    # revenus = (résultat hors bitcoin + frais généraux) × (1 − l + l × S_t / S_0) ; les frais généraux sont fixes.
+    part_revenus_btc: float = 0.0
 
     def __post_init__(self):
         if self.base_fiscale_b_ouverture not in ("valeur_venale", "cout"):
@@ -89,6 +92,8 @@ class Parametres:
             raise ValueError("efficacité et conversion entre 0 et 1")
         if self.profil_flux not in ("mensuel", "trimestriel", "annuel"):
             raise ValueError("profil de flux : 'mensuel', 'trimestriel' ou 'annuel'")
+        if not 0.0 <= self.part_revenus_btc <= 1.0:
+            raise ValueError("part des revenus liée au bitcoin entre 0 et 1")
         if self.autres_actifs_eligibles < 0:
             raise ValueError("autres actifs éligibles positifs")
         if self.reglement_options not in ("especes", "livraison"):
@@ -254,17 +259,32 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
             "fonds_propres_reglementaires", "marge_reglementaire", "tresorerie", "tresorerie_libre",
             "collateral", "mois_couverts", "sous_minimum", "sous_seuil_liquide", "impot_decaisse",
             "tresorerie_apres_is", "produits_cession", "cout_sorti", "frais_cession", "flux_options",
-            "btc_livres", "provision_ouverture", "options_en_resultat", "couverture_liberee")
+            "btc_livres", "provision_ouverture", "options_en_resultat", "couverture_liberee", "resultat_hors_btc")
     sorties = {k: np.zeros((n, E)) for k in cles}
+
+    revenus_annuels = p.resultat_hors_btc + p.frais_generaux
+    resultat_exercice = np.zeros(n)      # résultat hors bitcoin cumulé de l'exercice en cours
+    a_encaisser = np.zeros(n)            # résultat du mois non encore encaissé (calendrier des flux)
+
+    def resultat_mois(t):
+        """Résultat hors bitcoin du mois t : revenus en partie liés au cours, frais généraux fixes."""
+        if p.part_revenus_btc == 0.0:
+            return np.full(n, p.resultat_hors_btc / 12.0)
+        indice = 1.0 - p.part_revenus_btc + p.part_revenus_btc * cours[:, t] / cours[:, 0]
+        return (revenus_annuels * indice - p.frais_generaux) / 12.0
 
     def flux_exploitation(t):
         """Part encaissée du résultat hors bitcoin au mois t, selon le profil."""
-        encaisse = p.conversion_tresorerie * p.resultat_hors_btc
-        if p.profil_flux == "mensuel":
-            return encaisse / 12.0
-        if p.profil_flux == "trimestriel":
-            return encaisse / 4.0 if t % 3 == 0 else 0.0
-        return encaisse if t % 12 == 0 else 0.0
+        nonlocal a_encaisser
+        r = resultat_mois(t)
+        resultat_exercice[:] += r
+        a_encaisser = a_encaisser + r
+        paye = (p.profil_flux == "mensuel" or (p.profil_flux == "trimestriel" and t % 3 == 0)
+                or (p.profil_flux == "annuel" and t % 12 == 0))
+        if not paye:
+            return 0.0
+        flux, a_encaisser = p.conversion_tresorerie * a_encaisser, np.zeros(n)
+        return flux
 
     prime_put_rel, prime_call_rel = cv.prime_put_relative(), cv.prime_call_relative()
     frais_jambe = cv.frais_transaction
@@ -351,11 +371,14 @@ def simuler(p: Parametres, cours: np.ndarray) -> dict:
                                   + np.maximum(pertes_differees - h * gain_latent, 0.0))
             dprov = nouvelle_provision - provision
             resultat_btc = realise + options_compta - dprov - frais
-            resultat_av_is = p.resultat_hors_btc + resultat_btc
+            rhb = resultat_exercice.copy()
+            sorties["resultat_hors_btc"][:, k] = rhb
+            resultat_exercice[:] = 0.0
+            resultat_av_is = rhb + resultat_btc
             if p.lecture_fiscale == "A":
                 fiscal = resultat_av_is + (0.0 if p.provision_deductible else dprov)
             else:
-                fiscal = p.resultat_hors_btc - frais + resultat_options + (vv + produits_cession - base_fiscale_b)
+                fiscal = rhb - frais + resultat_options + (vv + produits_cession - base_fiscale_b)
                 base_fiscale_b = vv.copy()
             base, deficit = imputer_deficits(fiscal, deficit)
             impot = impot_societes(base, p.taux_reduit_pme, p.taux_is, p.plafond_taux_reduit, p.contribution_sociale)
