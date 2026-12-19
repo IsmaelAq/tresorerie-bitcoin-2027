@@ -97,7 +97,7 @@ const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<
 let worker = null, prochainId = 1;
 const attentes = new Map();
 function demarrerMoteur() {
-  worker = new Worker("js/worker.js?v=11");
+  worker = new Worker("js/worker.js?v=12");
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === "etat") afficherEtat(t(m.cle));
@@ -281,6 +281,7 @@ function apresChangement(recharger, f) {
   if (recharger) { rendreVue(etat.vue); return; }
   majInfosVives(); majSituation();
   if (f && f.cat === "couverture") majProfil();
+  etat.apercuChocSeul = false;
   planifierApercu();
 }
 
@@ -573,8 +574,14 @@ function rendreTableau() {
   choc.addEventListener("input", () => {
     etat.params.choc_direct = Number(choc.value);
     $("choc-val").textContent = signePct(etat.params.choc_direct / 100);
-    enregistrerBrouillon(); planifierApercu();
+    enregistrerBrouillon(); etat.apercuChocSeul = etat.apercuChocSeul !== false; planifierApercu();
   });
+  // Sur ordinateur, le panneau d'hypothèses reste ouvert ; il ne se replie que sur mobile.
+  const detHyp = $("det-hyp"), large = window.matchMedia("(min-width: 901px)");
+  const ouvrirSiLarge = () => { if (large.matches) detHyp.open = true; };
+  ouvrirSiLarge();
+  large.addEventListener ? large.addEventListener("change", ouvrirSiLarge) : null;
+  detHyp.querySelector("summary").addEventListener("click", (ev) => { if (large.matches) ev.preventDefault(); });
   majSituation();
   majDonneesTableau();
   if (!r) {
@@ -673,12 +680,12 @@ function majDonneesTableau() {
       <div class="${niveau("proba", d.pVente)}"><span class="valeur">${pct(d.pVente)}</span><span class="etiquette">${t("hero.l.pvente")}</span></div>
     </div>
     ${haut ? `<p class="hero-note">${t("tb.inv_hausse", { c: pct(haut.choc, 0) })}</p>` : ""}`;
-  $("q-risque").innerHTML = `<div class="risque trois">
+  if (!$("q2-kpis")) $("q-risque").innerHTML = `<div class="risque trois" id="q2-kpis"></div>
+    <div class="graphe"><div class="graphe-entete"><h3>${t("res.g.capital")}</h3><span>${t("tb.g.capital.leg")}</span></div><div id="g-capital"></div></div>`;
+  $("q2-kpis").innerHTML = `
       ${secondaire("res.kpi.marge", compact(d.margeMed), t("tb.marge_txt2"), niveau("marge", { med: d.margeMed, p5: d.margeP5 }, d.minimum))}
       ${secondaire("tb.k.point_bas", compact(d.margeP5), t("tb.point_bas_txt"), d.margeP5 < 0 ? "eleve" : d.margeP5 < 0.3 * d.minimum ? "modere" : "faible")}
-      ${secondaire("res.kpi.drawdown", pct(d.dd95, 0), t("tb.dd_txt", { med: pct(d.ddMed, 0) }), niveau("dd", d.dd95))}
-    </div>
-    <div class="graphe"><div class="graphe-entete"><h3>${t("res.g.capital")}</h3><span>${t("tb.g.capital.leg")}</span></div><div id="g-capital"></div></div>`;
+      ${secondaire("res.kpi.drawdown", pct(d.dd95, 0), t("tb.dd_txt", { med: pct(d.ddMed, 0) }), niveau("dd", d.dd95))}`;
   grapheEventail($("g-capital"), d.fp, {
     libelle: t("res.g.capital"), format: compact, etiquettesX: (i) => String(ANNEE + i), hauteur: 300,
     couleurs: [COULEURS.bleuClair, "#B7C7E0", COULEURS.nuit],
@@ -723,8 +730,10 @@ async function executerApercu() {
   try { p = parametresMoteur(); } catch (_) { return; }
   apercuEnCours = true; apercuEnAttente = false;
   try {
+    const chocSeul = etat.apercuChocSeul === true && etat.apercu;
+    etat.apercuChocSeul = undefined;
     etat.apercu = await appeler("apercu", { ...p, choc_direct: Number(etat.params.choc_direct) / 100 });
-    if (etat.vue === "tableau") majDonneesTableau();
+    if (etat.vue === "tableau") { if (chocSeul) majDirect(); else majDonneesTableau(); }
   } catch (_) { /* paramètres incomplets pendant la saisie */ }
   finally {
     apercuEnCours = false;

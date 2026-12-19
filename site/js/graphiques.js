@@ -184,10 +184,13 @@ function carteChaleur(conteneur, lignes, colonnes, valeurs, couleur, format, tex
 /* ---------- ECharts ---------- */
 const POLICE = "Inter, system-ui, sans-serif", MONO = "'IBM Plex Mono', ui-monospace, monospace";
 const GRAPHES = new Set();
-window.addEventListener("resize", () => GRAPHES.forEach((g) => { if (g.isDisposed()) GRAPHES.delete(g); else g.resize(); }));
+window.addEventListener("resize", () => GRAPHES.forEach((g) => {
+  if (g.isDisposed() || !document.body.contains(g.getDom())) { if (!g.isDisposed()) g.dispose(); GRAPHES.delete(g); } else g.resize();
+}));
 function ecInit(conteneur, hauteur) {
+  // Même conteneur : on garde l'instance pour que le graphique se transforme au lieu de se redessiner.
   const ancien = window.echarts.getInstanceByDom(conteneur);
-  if (ancien) { GRAPHES.delete(ancien); ancien.dispose(); }
+  if (ancien && !ancien.isDisposed()) return ancien;
   conteneur.replaceChildren();
   conteneur.style.height = hauteur + "px";
   conteneur.style.width = "100%";
@@ -300,7 +303,7 @@ function grapheProfil(conteneur, c, prime, frais, textes) {
       ...(c.strategie !== "aucune" ? [{ type: "line", data: avec, symbol: "none", lineStyle: { color: COULEURS.turquoise, width: 3 }, itemStyle: { color: COULEURS.turquoise },
         markLine: { symbol: "none", silent: true, lineStyle: { color: COULEURS.nuit, type: "dotted" }, label: { color: COULEURS.nuit, fontFamily: MONO, fontSize: 11 }, data: reperes } }] : []),
     ],
-  });
+  }, true);
   conteneur.setAttribute("role", "img");
   conteneur.setAttribute("aria-label", textes.libelle);
   return g;
