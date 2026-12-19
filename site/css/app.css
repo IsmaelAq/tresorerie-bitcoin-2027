@@ -50,7 +50,7 @@ section.vue[hidden] { display: none; }
 /* Cartes, grilles, formulaires */
 .carte { background: var(--carte); border: 1px solid var(--trait); border-radius: var(--rayon); padding: 20px; min-width: 0; }
 .grille { display: grid; gap: 16px; }
-.g2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.g2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }
 .g3 { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .g4 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .deux-col { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
