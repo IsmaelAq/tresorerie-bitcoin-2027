@@ -1,0 +1,920 @@
+/* Application : état unique des paramètres, deux modes d'affichage, appels au moteur Python (Web Worker). */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const CLES = { brouillon: "tb27.brouillon.v2", simulations: "tb27.simulations.v2", prefs: "tb27.prefs.v2" };
+const stock = {
+  lire(cle, defaut) { try { const v = localStorage.getItem(cle); return v ? JSON.parse(v) : defaut; } catch (_) { return defaut; } },
+  ecrire(cle, valeur) { try { localStorage.setItem(cle, JSON.stringify(valeur)); } catch (_) { /* stockage indisponible */ } },
+};
+const ANNEE = 2026;
+
+/* ---------- Schéma des paramètres : une seule source pour les deux modes ---------- */
+/* type : eur | pct | num | int | select | bool | lots ; etape : 1-3 dans l'assistant (null : hors assistant) */
+const SCHEMA = [
+  { id: "statut", type: "select", def: "FIA_OPCVM", options: ["FIA", "OPCVM", "FIA_OPCVM"], etape: 1, cat: "reglementaire", niveau: "essentiel", recharge: true },
+  { id: "capitaux_propres", type: "eur", def: 2500000, etape: 1, cat: "societe", niveau: "essentiel", aide: true },
+  { id: "frais_generaux", type: "eur", def: 1600000, etape: 1, cat: "societe", niveau: "essentiel", aide: true, min: 0 },
+  { id: "encours_geres", type: "eur", def: 400000000, etape: 1, cat: "societe", niveau: "essentiel", aide: true, min: 0 },
+  { id: "resultat_hors_btc", type: "eur", def: 300000, etape: 1, cat: "societe", niveau: "avance", aide: true },
+  { id: "deductions_prudentielles", type: "eur", def: 0, etape: 1, cat: "reglementaire", niveau: "avance", aide: true, min: 0 },
+  { id: "assurance_rc_pro", type: "bool", def: true, etape: 1, cat: "reglementaire", niveau: "avance", recharge: true, si: (p) => p.statut !== "OPCVM" },
+  { id: "encours_fia", type: "eur", def: 0, etape: 1, cat: "reglementaire", niveau: "avance", aide: true, min: 0, si: (p) => p.statut !== "OPCVM" && !p.assurance_rc_pro },
+
+  { id: "lots", type: "lots", etape: 2, cat: "bitcoin", niveau: "essentiel" },
+  { id: "cours_depart", type: "eur", def: 85000, etape: 2, cat: "bitcoin", niveau: "essentiel", min: 1, aideDyn: "cours" },
+  { id: "tresorerie_eur", type: "eur", def: 600000, etape: 2, cat: "bitcoin", niveau: "essentiel", min: 0 },
+  { id: "methode", type: "select", def: "CUMP", options: ["CUMP", "FIFO"], etape: 2, cat: "comptabilite", niveau: "avance" },
+  { id: "frais_cession", type: "pct", def: 0.2, etape: 2, cat: "comptabilite", niveau: "avance", min: 0, pas: 0.05 },
+  { id: "vente_volontaire", type: "pct", def: 0, etape: 2, cat: "liquidite", niveau: "avance", min: 0, max: 100, pas: 5 },
+  { id: "tresorerie_minimum", type: "eur", def: 0, etape: 2, cat: "liquidite", niveau: "avance", aide: true, min: 0 },
+
+  { id: "n_exercices", type: "select", def: "3", options: ["1", "2", "3", "5"], etape: 3, cat: "marche", niveau: "essentiel" },
+  { id: "n_trajectoires", type: "int", def: 5000, etape: 3, cat: "marche", niveau: "essentiel", min: 100, max: 50000, pas: 1000 },
+  { id: "modele", type: "select", def: "historique", options: ["historique", "sauts"], etape: 3, cat: "marche", niveau: "essentiel", recharge: true },
+  { id: "lecture_fiscale", type: "select", def: "A", options: ["A", "B"], etape: 3, cat: "fiscalite", niveau: "essentiel" },
+  { id: "tendance_historique", type: "select", def: "0", options: ["0", "0.1", "-0.1", "historique"], etape: 3, cat: "marche", niveau: "avance", si: (p) => p.modele === "historique" },
+  { id: "mois_par_bloc", type: "select", def: "3", options: ["1", "3", "6"], etape: 3, cat: "marche", niveau: "avance", si: (p) => p.modele === "historique" },
+  { id: "derive", type: "pct", def: 0, etape: 3, cat: "marche", niveau: "avance", pas: 5, si: (p) => p.modele === "sauts" },
+  { id: "volatilite", type: "pct", def: 50, etape: 3, cat: "marche", niveau: "avance", min: 1, pas: 5, si: (p) => p.modele === "sauts" },
+  { id: "intensite_sauts", type: "num", def: 2, etape: 3, cat: "marche", niveau: "avance", min: 0, pas: 0.5, si: (p) => p.modele === "sauts" },
+  { id: "moyenne_saut", type: "pct", def: -10, etape: 3, cat: "marche", niveau: "avance", pas: 1, si: (p) => p.modele === "sauts" },
+  { id: "ecart_saut", type: "pct", def: 15, etape: 3, cat: "marche", niveau: "avance", min: 0, pas: 1, si: (p) => p.modele === "sauts" },
+  { id: "graine", type: "int", def: 2027, etape: 3, cat: "marche", niveau: "avance" },
+  { id: "taux_is", type: "pct", def: 25, etape: 3, cat: "fiscalite", niveau: "avance", min: 0, max: 60, pas: 0.5 },
+  { id: "taux_reduit_pme", type: "bool", def: false, etape: 3, cat: "fiscalite", niveau: "avance", recharge: true },
+  { id: "plafond_taux_reduit", type: "eur", def: 42500, etape: 3, cat: "fiscalite", niveau: "avance", min: 0, si: (p) => p.taux_reduit_pme },
+  { id: "contribution_sociale", type: "bool", def: true, etape: 3, cat: "fiscalite", niveau: "avance" },
+  { id: "provision_deductible", type: "bool", def: false, etape: 3, cat: "fiscalite", niveau: "avance" },
+  { id: "deficit_reporte", type: "eur", def: 0, etape: 3, cat: "fiscalite", niveau: "avance", min: 0 },
+  { id: "mois_paiement_is", type: "int", def: 5, etape: 3, cat: "liquidite", niveau: "avance", min: 1, max: 11, pas: 1 },
+
+  { id: "strategie", type: "select", def: "collar", options: ["aucune", "puts", "collar", "calls"], etape: null, cat: "couverture", niveau: "essentiel", recharge: true },
+  { id: "part", type: "pct", def: 50, etape: null, cat: "couverture", niveau: "essentiel", min: 0, max: 100, pas: 5 },
+  { id: "k_put", type: "pct", def: 80, etape: null, cat: "couverture", niveau: "essentiel", min: 1, pas: 5 },
+  { id: "k_call", type: "pct", def: 130, etape: null, cat: "couverture", niveau: "essentiel", min: 1, pas: 5 },
+  { id: "vol_implicite", type: "pct", def: 55, etape: null, cat: "couverture", niveau: "avance", min: 1, pas: 5 },
+  { id: "taux_options", type: "pct", def: 2, etape: null, cat: "couverture", niveau: "avance", pas: 0.25 },
+  { id: "frais_transaction", type: "pct", def: 0.25, etape: null, cat: "couverture", niveau: "avance", min: 0, pas: 0.05 },
+  { id: "collateral", type: "pct", def: 0, etape: null, cat: "couverture", niveau: "avance", min: 0, max: 100, pas: 5 },
+  { id: "couverture_documentee", type: "bool", def: false, etape: null, cat: "couverture", niveau: "avance", recharge: true },
+  { id: "comptabilite_couverture", type: "bool", def: false, etape: null, cat: "couverture", niveau: "avance", desactive: (p) => !p.couverture_documentee },
+  { id: "appliquer_resultats", type: "bool", def: false, etape: null, cat: "couverture", niveau: "essentiel" },
+];
+const PAR_ID = Object.fromEntries(SCHEMA.map((f) => [f.id, f]));
+const DEFAUTS = Object.fromEntries(SCHEMA.filter((f) => f.type !== "lots").map((f) => [f.id, f.def]));
+DEFAUTS.lots = [[25, 60000], [15, 110000]];
+DEFAUTS.choc_perso = -50;
+
+const prefs = stock.lire(CLES.prefs, {});
+const etat = {
+  params: { ...DEFAUTS, ...stock.lire(CLES.brouillon, {}) },
+  mode: prefs.mode === "expert" ? "expert" : "simplifie",
+  vue: "accueil", etape: 1, pret: false, historique: null, exigence: null,
+  resultats: null, stress: null, sensibilite: null, precedent: null, parametresResultats: null,
+  vueMatrice: "marge", anneeHisto: 0, calcul: false,
+};
+LANGUE = prefs.langue === "en" ? "en" : "fr";
+
+/* ---------- Formats ---------- */
+const locale = () => (LANGUE === "en" ? "en-GB" : "fr-FR");
+const euros = (v) => (v == null || !isFinite(v) ? "—" : new Intl.NumberFormat(locale(), { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v));
+const compact = (v) => (v == null || !isFinite(v) ? "—" : new Intl.NumberFormat(locale(), { style: "currency", currency: "EUR", notation: "compact", maximumFractionDigits: 1 }).format(v));
+const pct = (v, dec = 1) => (v == null || !isFinite(v) ? "—" : new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: dec }).format(v));
+const nombre = (v, dec = 0) => (v == null || !isFinite(v) ? "—" : new Intl.NumberFormat(locale(), { maximumFractionDigits: dec }).format(v));
+const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* ---------- Moteur (Web Worker) ---------- */
+let worker = null, prochainId = 1;
+const attentes = new Map();
+function demarrerMoteur() {
+  worker = new Worker("js/worker.js");
+  worker.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.type === "etat") afficherEtat(t(m.cle));
+    else if (m.type === "pret") {
+      etat.pret = true; etat.historique = m.historique;
+      if (etat.historique && !stock.lire(CLES.brouillon, {}).cours_depart) etat.params.cours_depart = Math.round(etat.historique.dernier_cours);
+      if (!etat.historique && etat.params.modele === "historique") etat.params.modele = "sauts";
+      afficherEtat(t("etat.pret"));
+      setTimeout(() => { if (!etat.calcul) afficherEtat(""); }, 2500);
+      majInfosDonnees(); majExigence(); rendre();
+    } else if (m.type === "echec") afficherEtat(t("etat.erreur_moteur") + m.message, true);
+    else if (attentes.has(m.id)) {
+      const { ok, ko } = attentes.get(m.id); attentes.delete(m.id);
+      m.type === "resultat" ? ok(m.resultat) : ko(new Error(m.message));
+    }
+  };
+  worker.onerror = (e) => afficherEtat(t("etat.erreur_moteur") + (e.message || ""), true);
+}
+function appeler(fonction, parametres) {
+  return new Promise((ok, ko) => { const id = prochainId++; attentes.set(id, { ok, ko }); worker.postMessage({ id, fonction, parametres }); });
+}
+
+/* ---------- État affiché ---------- */
+function afficherEtat(texte, erreur = false, progression = null) {
+  $("etat").hidden = !texte;
+  $("etat-texte").textContent = texte;
+  $("etat").classList.toggle("erreur", erreur);
+  $("progression").hidden = progression == null;
+  if (progression != null) $("progression").firstElementChild.style.width = Math.round(progression * 100) + "%";
+}
+
+/* ---------- Paramètres envoyés au moteur (mêmes pour les deux modes) ---------- */
+function parametresMoteur() {
+  const p = etat.params;
+  const n = (v) => Number(v);
+  const lots = (p.lots || []).map(([q, c]) => [n(q), n(c)]).filter(([q, c]) => q > 0 && c > 0);
+  if (!lots.length) throw new Error(LANGUE === "en" ? "Enter at least one Bitcoin purchase." : "Saisissez au moins un achat de bitcoin.");
+  const verifs = ["capitaux_propres", "frais_generaux", "encours_geres", "cours_depart", "tresorerie_eur", "n_trajectoires"];
+  for (const id of verifs) if (!isFinite(n(p[id]))) throw new Error((LANGUE === "en" ? "Invalid value: " : "Valeur invalide : ") + t("p." + id));
+  return {
+    annee_depart: ANNEE, lots, methode: p.methode,
+    tresorerie_eur: n(p.tresorerie_eur), capitaux_propres: n(p.capitaux_propres), deductions_prudentielles: n(p.deductions_prudentielles),
+    frais_generaux: n(p.frais_generaux), encours_geres: n(p.encours_geres), statut: p.statut, encours_fia: n(p.encours_fia),
+    assurance_rc_pro: !!p.assurance_rc_pro, resultat_hors_btc: n(p.resultat_hors_btc), cours_depart: n(p.cours_depart),
+    taux_is: n(p.taux_is) / 100, taux_reduit_pme: !!p.taux_reduit_pme, plafond_taux_reduit: n(p.plafond_taux_reduit),
+    contribution_sociale: !!p.contribution_sociale, lecture_fiscale: p.lecture_fiscale, provision_deductible: !!p.provision_deductible,
+    deficit_reporte: n(p.deficit_reporte), tresorerie_minimum: n(p.tresorerie_minimum), frais_cession: n(p.frais_cession) / 100,
+    vente_volontaire: n(p.vente_volontaire) / 100, mois_paiement_is: n(p.mois_paiement_is), n_exercices: n(p.n_exercices),
+    scenario: {
+      modele: p.modele, n_trajectoires: Math.round(n(p.n_trajectoires)), graine: Math.round(n(p.graine)), mois_par_bloc: n(p.mois_par_bloc),
+      tendance_historique: p.tendance_historique === "historique" ? null : n(p.tendance_historique),
+      derive: n(p.derive) / 100, volatilite: n(p.volatilite) / 100, intensite_sauts: n(p.intensite_sauts),
+      moyenne_saut: n(p.moyenne_saut) / 100, ecart_saut: n(p.ecart_saut) / 100,
+    },
+    couverture: {
+      strategie: p.appliquer_resultats ? p.strategie : "aucune", strategie_affichee: p.strategie,
+      part: n(p.part) / 100, k_put: n(p.k_put) / 100, k_call: n(p.k_call) / 100, volatilite: n(p.vol_implicite) / 100,
+      taux: n(p.taux_options) / 100, frais_transaction: n(p.frais_transaction) / 100, collateral: n(p.collateral) / 100,
+      comptabilite_couverture: !!(p.couverture_documentee && p.comptabilite_couverture),
+    },
+    choc_personnalise: isFinite(n(p.choc_perso)) && p.choc_perso !== "" ? n(p.choc_perso) / 100 : null,
+  };
+}
+function enregistrerBrouillon() { stock.ecrire(CLES.brouillon, etat.params); }
+
+/* ---------- Valeurs dérivées (affichées en direct) ---------- */
+function derives() {
+  const p = etat.params;
+  const lots = (p.lots || []).filter(([q, c]) => q > 0 && c > 0);
+  const q = lots.reduce((a, [x]) => a + Number(x), 0);
+  const cout = lots.reduce((a, [x, c]) => a + x * c, 0);
+  const vv = q * Number(p.cours_depart || 0);
+  const total = vv + Number(p.tresorerie_eur || 0);
+  return { q, cout, vv, ecart: vv - cout, part: total > 0 ? vv / total : 0, pru: q > 0 ? cout / q : 0 };
+}
+let minuterieExigence = null;
+function majExigence() {
+  if (!etat.pret) return;
+  clearTimeout(minuterieExigence);
+  minuterieExigence = setTimeout(async () => {
+    try { etat.exigence = await appeler("evaluer_exigence", parametresMoteur()); } catch (_) { etat.exigence = null; }
+    majInfosVives();
+  }, 200);
+}
+
+/* ---------- Champs ---------- */
+function libelle(f) { return t("p." + f.id); }
+function champ(f) {
+  const p = etat.params;
+  if (f.si && !f.si(p)) return null;
+  if (f.type === "lots") return champLots();
+  const id = "f-" + f.id;
+  if (f.type === "bool") {
+    const l = document.createElement("label");
+    l.className = "coche";
+    l.innerHTML = `<input type="checkbox" id="${id}"><span>${echapper(libelle(f))}</span>`;
+    const i = l.querySelector("input");
+    i.checked = !!p[f.id];
+    if (f.desactive && f.desactive(p)) i.disabled = true;
+    i.addEventListener("change", () => changer(f, i.checked));
+    return l;
+  }
+  const l = document.createElement("label");
+  l.className = "champ";
+  const unite = f.type === "pct" ? " (%)" : "";
+  let html = `<span>${echapper(libelle(f))}${libelle(f).includes("%") ? "" : unite}</span>`;
+  if (f.type === "select") {
+    html += `<select id="${id}">${f.options.map((o) => `<option value="${o}">${echapper(t(`p.${f.id}.${o}`))}</option>`).join("")}</select>`;
+  } else {
+    const attrs = [f.min != null ? `min="${f.min}"` : "", f.max != null ? `max="${f.max}"` : "", `step="${f.pas ?? (f.type === "eur" ? 1000 : 1)}"`].join(" ");
+    html += `<input type="number" id="${id}" ${attrs} inputmode="decimal">`;
+  }
+  const aide = f.aideDyn === "cours" ? aideCours() : f.aide ? t(`p.${f.id}.aide`) : "";
+  if (aide) html += `<small>${echapper(aide)}</small>`;
+  l.innerHTML = html;
+  const e = l.querySelector("select, input");
+  e.value = p[f.id];
+  if (f.type === "select") e.addEventListener("change", () => changer(f, e.value));
+  else e.addEventListener("input", () => changer(f, e.value === "" ? "" : Number(e.value)));
+  return l;
+}
+function aideCours() {
+  const h = etat.historique;
+  return h ? t("donnees.cours", { c: euros(h.dernier_cours), d: h.fin }) : "";
+}
+function champLots() {
+  const box = document.createElement("div");
+  box.className = "lots champ";
+  const lots = etat.params.lots;
+  box.innerHTML = `<span>${echapper(t("p.lots"))}</span>
+    <table><thead><tr><th scope="col">${t("p.lots.quantite")}</th><th scope="col">${t("p.lots.prix")}</th><th scope="col"><span class="sr-only">${t("p.lots.retirer")}</span></th></tr></thead><tbody></tbody></table>
+    <small>${t("p.lots.aide")}</small>`;
+  const tbody = box.querySelector("tbody");
+  lots.forEach((lot, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><input type="number" min="0" step="0.01" aria-label="${t("p.lots.quantite")} ${i + 1}" value="${lot[0]}"></td>
+      <td><input type="number" min="1" step="100" aria-label="${t("p.lots.prix")} ${i + 1}" value="${lot[1]}"></td>
+      <td><button type="button" class="retirer" aria-label="${t("p.lots.retirer")} ${i + 1}">✕</button></td>`;
+    const [iq, ip] = tr.querySelectorAll("input");
+    iq.addEventListener("input", () => { lots[i][0] = Number(iq.value); apresChangement(false); });
+    ip.addEventListener("input", () => { lots[i][1] = Number(ip.value); apresChangement(false); });
+    tr.querySelector("button").addEventListener("click", () => { if (lots.length > 1) { lots.splice(i, 1); apresChangement(true); } });
+    tbody.appendChild(tr);
+  });
+  const ajout = document.createElement("button");
+  ajout.type = "button"; ajout.className = "btn secondaire petit"; ajout.textContent = t("p.lots.ajouter");
+  ajout.addEventListener("click", () => { lots.push([1, Math.round(Number(etat.params.cours_depart) || 80000)]); apresChangement(true); });
+  box.appendChild(ajout);
+  return box;
+}
+function changer(f, valeur) {
+  etat.params[f.id] = valeur;
+  apresChangement(!!f.recharge, f);
+}
+function apresChangement(recharger, f) {
+  enregistrerBrouillon();
+  if (!f || ["statut", "frais_generaux", "encours_geres", "encours_fia", "assurance_rc_pro"].includes(f.id)) majExigence();
+  if (recharger) { rendreVue(etat.vue); return; }
+  majInfosVives();
+  if (f && f.cat === "couverture") majProfil();
+}
+
+/* ---------- Infos vives (panneau latéral) ---------- */
+function blocInfosVives() {
+  const box = document.createElement("div");
+  box.className = "carte indicateurs-vifs";
+  box.id = "infos-vives";
+  return box;
+}
+function majInfosVives() {
+  const box = $("infos-vives");
+  if (!box) return;
+  const d = derives(), ex = etat.exigence, p = etat.params;
+  const fpr = Number(p.capitaux_propres) - Number(p.deductions_prudentielles || 0);
+  box.innerHTML = `<dl>
+    <dt>${t("info.valeur")}</dt><dd>${euros(d.vv)}</dd>
+    <dt>${t("info.cout")}</dt><dd>${euros(d.cout)}</dd>
+    <dt>${t("info.latent")}</dt><dd class="${d.ecart < 0 ? "negatif" : ""}">${euros(d.ecart)}</dd>
+    <dt>${t("info.part")}</dt><dd>${pct(d.part)}</dd>
+    <dt>${t("info.minimum")}</dt><dd>${ex ? euros(ex.minimum) : "…"}</dd>
+    <dt>${t("info.seuil")}</dt><dd>${ex ? euros(ex.seuil_placement) : "…"}</dd>
+    <dt>${t("info.marge_initiale")}</dt><dd class="${ex && fpr - ex.minimum < 0 ? "negatif" : ""}">${ex ? euros(fpr - ex.minimum) : "…"}</dd>
+  </dl>${ex ? `<p class="aide" style="margin:12px 0 0">${echapper(t("p.statut." + ex.statut))} · RG AMF ${ex.article_minimum} / ${ex.article_placement}</p>` : ""}`;
+}
+
+/* ---------- Navigation ---------- */
+const VUES = ["accueil", "simulation", "resultats", "stress", "couverture", "methodologie", "reglages"];
+function afficherVue(vue) {
+  if (!VUES.includes(vue)) vue = "accueil";
+  etat.vue = vue;
+  VUES.forEach((v) => { $("vue-" + v).hidden = v !== vue; });
+  document.querySelectorAll("#navigation a").forEach((a) => { if (a.dataset.vue === vue) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  $("titre-vue").textContent = t("nav." + vue);
+  rendreVue(vue);
+  window.scrollTo({ top: 0 });
+}
+window.addEventListener("hashchange", () => afficherVue(location.hash.slice(1)));
+function aller(vue) { if (location.hash !== "#" + vue) location.hash = vue; else afficherVue(vue); }
+
+function rendreVue(vue) {
+  ({ accueil: rendreAccueil, simulation: rendreSimulation, resultats: rendreResultats, stress: rendreStress,
+     couverture: rendreCouverture, methodologie: rendreMethodologie, reglages: rendreReglages })[vue]();
+}
+function rendre() {
+  appliquerTextes();
+  document.body.classList.toggle("mode-expert", etat.mode === "expert");
+  document.querySelectorAll("#bascule-mode button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === etat.mode));
+  document.querySelectorAll("#bascule-langue button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.langue === LANGUE));
+  $("pied").innerHTML = t("pied", { lien: `<a href="${SOURCES.code}">github.com/IsmaelAq/tresorerie-bitcoin-2027</a>` });
+  $("titre-vue").textContent = t("nav." + etat.vue);
+  majInfosDonnees();
+  rendreVue(etat.vue);
+}
+function majInfosDonnees() {
+  const h = etat.historique;
+  $("info-donnees").textContent = !etat.pret ? "" : h ? t("donnees.historique", { n: nombre(h.n), d: h.debut, f: h.fin, t: pct(h.tendance_annuelle, 0), v: pct(h.volatilite_annuelle, 0) }) : t("donnees.absent");
+}
+document.querySelectorAll("#bascule-mode button").forEach((b) => b.addEventListener("click", () => {
+  etat.mode = b.dataset.mode; stock.ecrire(CLES.prefs, { mode: etat.mode, langue: LANGUE }); rendre();
+}));
+document.querySelectorAll("#bascule-langue button").forEach((b) => b.addEventListener("click", () => {
+  LANGUE = b.dataset.langue; stock.ecrire(CLES.prefs, { mode: etat.mode, langue: LANGUE }); rendre();
+}));
+
+/* ---------- Accueil ---------- */
+const ICONES = {
+  compta: '<path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  regl: '<path d="M4 20h16M6 20V10M10 20V10M14 20V10M18 20V10M3 10l9-6 9 6z"/>',
+  marche: '<path d="M3 17l5-6 4 3 8-9"/><path d="M16 5h4v4"/>',
+  couverture: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+};
+function rendreAccueil() {
+  const v = $("vue-accueil");
+  const dims = ["compta", "regl", "marche", "couverture"].map((k) => `<div class="carte dimension">
+    <span class="pastille-icone"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${ICONES[k]}</svg></span>
+    <h3>${t("accueil.dim." + k)}</h3><p class="aide" style="margin:0;font-size:13px">${t("accueil.dim." + k + ".txt")}</p></div>`).join("");
+  const r = etat.resultats;
+  const derniere = r ? `<p style="margin:0 0 12px">${resumeTexte(r)[0]}</p><button type="button" class="btn secondaire petit" id="voir-res">${t("accueil.voir")}</button>` : `<p class="aide" style="margin:0">${t("accueil.aucune")}</p>`;
+  v.innerHTML = `<div class="accueil-hero"><h1>${t("app.titre")}</h1><p>${t("app.sous_titre")}</p>
+    <div class="actions"><button type="button" class="btn accent" id="demarrer">${t("accueil.demarrer")}</button>
+    <button type="button" class="btn secondaire" id="exemple">${t("accueil.exemple")}</button></div>
+    <p class="aide" style="color:#9FB0C8;margin:18px 0 0">${t("accueil.texte")}</p></div>
+    <div class="grille g4">${dims}</div>
+    <div class="carte" style="margin-top:16px"><h2>${t("accueil.derniere")}</h2>${derniere}</div>`;
+  $("demarrer").addEventListener("click", () => { etat.etape = 1; aller("simulation"); });
+  $("exemple").addEventListener("click", explorerExemple);
+  if (r) $("voir-res").addEventListener("click", () => aller("resultats"));
+}
+async function explorerExemple() {
+  const cours = etat.historique ? Math.round(etat.historique.dernier_cours) : DEFAUTS.cours_depart;
+  etat.params = { ...DEFAUTS, lots: DEFAUTS.lots.map((l) => [...l]), cours_depart: cours, modele: etat.historique ? "historique" : "sauts" };
+  enregistrerBrouillon(); majExigence();
+  await lancerTout();
+}
+
+/* ---------- Simulation : assistant (simplifié) ou formulaire complet (expert) ---------- */
+function rendreSimulation() {
+  const v = $("vue-simulation");
+  v.innerHTML = "";
+  const col = document.createElement("div");
+  col.className = "deux-col";
+  const principal = document.createElement("div");
+  principal.className = "principal";
+  const cote = document.createElement("aside");
+  cote.className = "cote";
+  cote.appendChild(blocInfosVives());
+  col.append(principal, cote);
+  if (etat.mode === "expert") rendreExpert(principal, cote); else rendreAssistant(v, principal, cote);
+  v.appendChild(col);
+  majInfosVives();
+}
+function boutonLancer(texte) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btn accent"; b.textContent = texte;
+  b.disabled = !etat.pret || etat.calcul;
+  b.addEventListener("click", lancerTout);
+  return b;
+}
+function rendreAssistant(v, principal) {
+  const nav = document.createElement("div");
+  nav.className = "etapes";
+  [1, 2, 3, 4].forEach((n) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    if (n === etat.etape) b.setAttribute("aria-current", "step");
+    if (n < etat.etape) b.classList.add("fait");
+    b.innerHTML = `<div class="barre"></div><div class="num">${n}/4</div><div class="nom">${t("assistant.etape" + n)}</div>`;
+    b.addEventListener("click", () => { etat.etape = n; rendreSimulation(); });
+    nav.appendChild(b);
+  });
+  v.appendChild(nav);
+  const fs = document.createElement("fieldset");
+  const lg = document.createElement("legend");
+  lg.textContent = t("assistant.etape" + etat.etape);
+  fs.appendChild(lg);
+  if (etat.etape < 4) {
+    const champs = SCHEMA.filter((f) => f.etape === etat.etape);
+    const ess = document.createElement("div"); ess.className = "champs";
+    champs.filter((f) => f.niveau === "essentiel").forEach((f) => { const c = champ(f); if (c) ess.appendChild(c); });
+    fs.appendChild(ess);
+    const av = champs.filter((f) => f.niveau === "avance");
+    if (av.length) {
+      const det = document.createElement("details");
+      det.className = "avances";
+      det.innerHTML = `<summary>${t("assistant.avances")}</summary>`;
+      const g = document.createElement("div"); g.className = "champs";
+      av.forEach((f) => { const c = champ(f); if (c) g.appendChild(c); });
+      det.appendChild(g);
+      if (etat.etape === 2) det.appendChild(infoComptes());
+      fs.appendChild(det);
+    }
+    if (etat.etape === 3) fs.insertAdjacentHTML("beforeend", `<p class="aide hypothese" style="margin:0">${t("assistant.defauts")}</p>`);
+  } else {
+    fs.appendChild(recapitulatif());
+  }
+  principal.appendChild(fs);
+  const act = document.createElement("div");
+  act.className = "actions";
+  if (etat.etape > 1) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "btn secondaire"; b.textContent = t("assistant.precedent");
+    b.addEventListener("click", () => { etat.etape--; rendreSimulation(); }); act.appendChild(b);
+  }
+  if (etat.etape < 4) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "btn"; b.textContent = t("assistant.suivant");
+    b.addEventListener("click", () => { etat.etape++; rendreSimulation(); }); act.appendChild(b);
+  } else act.appendChild(boutonLancer(t("assistant.lancer")));
+  principal.appendChild(act);
+}
+function valeurAffichee(f) {
+  const v = etat.params[f.id];
+  if (f.type === "bool") return v ? t("commun.oui") : t("commun.non");
+  if (f.type === "select") return t(`p.${f.id}.${v}`);
+  if (f.type === "eur") return euros(Number(v));
+  if (f.type === "pct") return nombre(Number(v), 2) + " %";
+  return nombre(Number(v), 2);
+}
+function recapitulatif() {
+  const box = document.createElement("div");
+  const d = derives();
+  [1, 2, 3].forEach((n) => {
+    const lignes = SCHEMA.filter((f) => f.etape === n && f.niveau === "essentiel" && f.type !== "lots" && (!f.si || f.si(etat.params)));
+    let html = `<div class="graphe-entete" style="margin-top:${n > 1 ? 14 : 0}px"><h3 style="margin:0">${t("assistant.etape" + n)}</h3>
+      <button type="button" class="btn secondaire petit" data-etape="${n}">${t("assistant.modifier")}</button></div><table class="recap"><tbody>`;
+    if (n === 2) html += `<tr><td>${t("p.lots")}</td><td>${nombre(d.q, 4)} BTC · ${euros(d.pru)}</td></tr>`;
+    html += lignes.map((f) => `<tr><td>${echapper(libelle(f))}</td><td>${echapper(valeurAffichee(f))}</td></tr>`).join("");
+    box.insertAdjacentHTML("beforeend", html + "</tbody></table>");
+  });
+  box.querySelectorAll("[data-etape]").forEach((b) => b.addEventListener("click", () => { etat.etape = Number(b.dataset.etape); rendreSimulation(); }));
+  return box;
+}
+function infoComptes() {
+  const p = document.createElement("div");
+  p.innerHTML = `<p class="aide" style="margin:12px 0 8px">${t("info.comptes")}</p>`;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btn secondaire petit"; b.textContent = t("info.yadan");
+  b.addEventListener("click", ouvrirYadan);
+  p.appendChild(b);
+  return p;
+}
+const CATS_EXPERT = ["societe", "bitcoin", "reglementaire", "comptabilite", "fiscalite", "marche", "liquidite", "couverture"];
+function rendreExpert(principal, cote) {
+  const tete = document.createElement("div");
+  tete.className = "graphe-entete";
+  tete.innerHTML = `<h1 style="margin:0">${t("expert.titre")}</h1>`;
+  principal.appendChild(tete);
+  CATS_EXPERT.forEach((cat) => {
+    const fs = document.createElement("fieldset");
+    fs.innerHTML = `<legend>${t("cat." + cat)}</legend>`;
+    const g = document.createElement("div"); g.className = "champs";
+    SCHEMA.filter((f) => f.cat === cat).forEach((f) => { const c = champ(f); if (c) g.appendChild(c); });
+    fs.appendChild(g);
+    if (cat === "comptabilite") fs.appendChild(infoComptes());
+    if (cat === "fiscalite") fs.insertAdjacentHTML("beforeend", `<p class="aide hypothese" style="margin:0">${t("p.lecture_fiscale.B")}</p>`);
+    if (cat === "couverture") fs.insertAdjacentHTML("beforeend", `<div class="avertissement"><b>${t("couv.avert.titre")}</b>${t("couv.avert")}</div>`);
+    principal.appendChild(fs);
+  });
+  const act = document.createElement("div"); act.className = "actions";
+  act.appendChild(boutonLancer(t("expert.relancer")));
+  cote.appendChild(act);
+}
+
+/* ---------- Lancement : simulation, stress, sensibilité ---------- */
+function kpis(r) {
+  const s = r.synthese, E = s.exercices.length;
+  return { marge: s.marge_quantiles["50"][E - 1], seuil: s.proba_sous_minimum, vente: s.proba_vente_forcee, dd: s.drawdown_tresorerie_quantiles[1] };
+}
+async function lancerTout() {
+  if (!etat.pret || etat.calcul) return;
+  let p;
+  try { p = parametresMoteur(); } catch (e) { afficherEtat(e.message, true); return; }
+  etat.calcul = true;
+  document.querySelectorAll(".btn.accent").forEach((b) => { b.disabled = true; });
+  const t0 = performance.now();
+  try {
+    afficherEtat(`${t("etat.calcul")} : ${t("etape.simulation")} (1/3)`, false, 0.05);
+    const r = await appeler("lancer", p);
+    afficherEtat(`${t("etat.calcul")} : ${t("etape.stress")} (2/3)`, false, 0.7);
+    const st = await appeler("stress", p);
+    afficherEtat(`${t("etat.calcul")} : ${t("etape.sensibilite")} (3/3)`, false, 0.85);
+    const se = await appeler("sensibilite", p);
+    if (etat.resultats) etat.precedent = kpis(etat.resultats);
+    etat.resultats = r; etat.stress = st; etat.sensibilite = se; etat.parametresResultats = JSON.parse(JSON.stringify(etat.params));
+    etat.anneeHisto = 0;
+    afficherEtat(t("etat.termine", { s: nombre((performance.now() - t0) / 1000, 1) }), false, 1);
+    setTimeout(() => { if (!etat.calcul) afficherEtat(""); }, 4000);
+    aller("resultats");
+  } catch (e) {
+    afficherEtat(t("etat.erreur") + e.message, true);
+  } finally {
+    etat.calcul = false;
+    document.querySelectorAll(".btn.accent").forEach((b) => { b.disabled = !etat.pret; });
+  }
+}
+
+/* ---------- Résultats ---------- */
+function niveau(type, v, minimum) {
+  if (type === "proba") return v < 0.05 ? "faible" : v < 0.2 ? "modere" : "eleve";
+  if (type === "dd") return v < 0.3 ? "faible" : v < 0.6 ? "modere" : "eleve";
+  if (type === "marge") return v.p5 >= 0 && v.med >= 0.5 * minimum ? "faible" : v.med >= 0 ? "modere" : "eleve";
+  return "modere";
+}
+function delta(cle, v, format) {
+  const pr = etat.precedent;
+  if (!pr || pr[cle] == null) return "";
+  const d = v - pr[cle];
+  const signe = d > 0 ? "+" : d < 0 ? "−" : "±";
+  return `<span class="delta">${t("res.precedente", { d: signe + format(Math.abs(d)) })}</span>`;
+}
+function carteKpi(cle, titre, valeur, texte, niv, d) {
+  return `<div class="kpi ${niv}"><span class="etiquette">${titre}</span><span class="valeur">${valeur}</span>
+    <span class="niveau">${t("res.niveau." + niv)}</span><span class="texte">${texte}</span>${d}</div>`;
+}
+function libelleAnnee(i, E) { return i % 12 === 0 ? (i === 0 ? "31/12/" + ANNEE : String(ANNEE + i / 12)) : null; }
+function moisTexte(i) {
+  const d = new Date(Date.UTC(ANNEE, 11, 31));
+  d.setUTCMonth(d.getUTCMonth() + i);
+  return new Intl.DateTimeFormat(locale(), { month: "short", year: "numeric", timeZone: "UTC" }).format(d);
+}
+function bulleQuantiles(q, i, titre, format) {
+  return `<b>${titre}</b><br>95 % ${format(q["95"][i])}<br>75 % ${format(q["75"][i])}<br><b>${t("commun.mediane")} ${format(q["50"][i])}</b><br>25 % ${format(q["25"][i])}<br>5 % ${format(q["5"][i])}`;
+}
+function rendreResultats() {
+  const v = $("vue-resultats");
+  const r = etat.resultats;
+  if (!r) {
+    v.innerHTML = `<h1>${t("res.titre")}</h1><div class="carte"><p style="margin:0 0 14px">${t("res.vide")}</p>
+      <button type="button" class="btn" id="res-config">${t("res.vide.bouton")}</button></div>`;
+    $("res-config").addEventListener("click", () => aller("simulation"));
+    return;
+  }
+  const s = r.synthese, E = s.exercices.length, P = etat.parametresResultats, k = kpis(r);
+  const lecture = P.lecture_fiscale, cmp = r.comparaison;
+  const strat = P.appliquer_resultats ? t("p.strategie." + P.strategie) : t("p.strategie.aucune");
+  v.innerHTML = `<div class="graphe-entete"><h1 style="margin:0">${t("res.titre")}</h1>
+      <div class="actions"><button type="button" class="btn secondaire petit" id="res-enregistrer">${t("res.enregistrer")}</button>
+      <button type="button" class="btn petit" id="res-rapport">${t("res.exporter")}</button></div></div>
+    <p class="intro">${nombre(s.n_trajectoires)} · ${s.exercices[0]}–${s.exercices[E - 1]} · ${t("p.modele." + P.modele)} · ${t("p.lecture_fiscale." + lecture)} · ${t("p.strategie")} : ${strat}</p>
+    <div class="grille g4" style="margin-bottom:16px">
+      ${carteKpi("marge", t("res.kpi.marge"), compact(k.marge), t("res.kpi.marge.txt", { p5: compact(s.marge_min_quantiles[0]) }), niveau("marge", { med: k.marge, p5: s.marge_min_quantiles[0] }, s.minimum_amf), delta("marge", k.marge, compact))}
+      ${carteKpi("seuil", t("res.kpi.seuil"), pct(k.seuil), t("res.kpi.seuil.txt"), niveau("proba", k.seuil), delta("seuil", k.seuil, (x) => pct(x)))}
+      ${carteKpi("vente", t("res.kpi.vente"), pct(k.vente), t("res.kpi.vente.txt"), niveau("proba", k.vente), delta("vente", k.vente, (x) => pct(x)))}
+      ${carteKpi("dd", t("res.kpi.drawdown"), pct(k.dd, 0), t("res.kpi.drawdown.txt", { med: pct(s.drawdown_tresorerie_quantiles[0], 0) }), niveau("dd", k.dd), delta("dd", k.dd, (x) => pct(x, 0)))}
+    </div>
+    <div class="carte synthese" style="margin-bottom:16px"><h2>${t("res.synthese")}</h2>${resumeTexte(r).map((x) => `<p>${x}</p>`).join("")}
+      <p class="aide" style="margin:0">${t("res.synthese.avert")}</p></div>
+    <div class="grille g2" style="margin-bottom:16px">
+      <div class="carte graphe"><div class="graphe-entete"><h2 style="margin:0">${t("res.g.cours")}</h2><span>${t("res.g.cours.leg")}</span></div><div id="g-cours"></div></div>
+      <div class="carte graphe"><div class="graphe-entete"><h2 style="margin:0">${t("res.g.capital")}</h2><span>${t("res.g.capital.leg")}</span></div><div id="g-capital"></div></div>
+      <div class="carte graphe"><div class="graphe-entete"><h2 style="margin:0">${t("res.g.liquidite")}</h2><span>${t("res.g.liquidite.leg")}</span></div><div id="g-liquidite"></div></div>
+      <div class="carte graphe"><div class="graphe-entete"><h2 style="margin:0">${t("res.g.risque")}</h2><span>${t("res.g.risque.leg")}</span></div><div id="g-risque"></div></div>
+    </div>
+    <div class="carte graphe expert-seul" style="margin-bottom:16px"><div class="graphe-entete"><h2 style="margin:0">${t("res.g.resultat")}</h2>
+      <label class="aide">${t("res.exercice")} <select id="annee-histo" style="width:auto;min-height:34px;padding:4px 8px">${s.exercices.map((a, i) => `<option value="${i}">${a}</option>`).join("")}</select></label></div>
+      <div id="g-resultat"></div><p class="aide" id="g-resultat-note" style="margin:8px 0 0"></p></div>
+    <div class="grille g2">
+      <div class="tableau"><table class="donnees"><caption>${t("res.t.liquidite")}</caption><tbody id="t-liquidite"></tbody></table><p class="aide" style="padding:0 18px 14px;margin:0">${t("res.distinction")}</p></div>
+      <div class="tableau"><table class="donnees"><caption>${t("res.t.ab")}</caption>
+        <thead><tr><th scope="col">${t("res.t.indicateur")}</th><th scope="col">A</th><th scope="col">B</th><th scope="col">${t("res.t.ecart")}</th></tr></thead><tbody id="t-ab"></tbody></table></div>
+    </div>
+    <div class="tableau expert-seul" style="margin-top:16px"><table class="donnees"><caption>${t("res.t.fiscal")} · ${t("p.lecture_fiscale." + lecture)}</caption>
+      <thead><tr><th scope="col"></th>${s.exercices.map((a) => `<th scope="col">${a}</th>`).join("")}</tr></thead><tbody id="t-fiscal"></tbody></table></div>`;
+
+  $("res-rapport").addEventListener("click", exporterRapport);
+  $("res-enregistrer").addEventListener("click", enregistrerSimulation);
+  const qTot = P.lots.reduce((x, [q]) => x + Number(q), 0);
+  const coutMoyen = qTot > 0 ? P.lots.reduce((x, [q, c]) => x + q * c, 0) / qTot : 0;
+  grapheEventail($("g-cours"), r.eventail_cours, {
+    log: true, libelle: t("res.g.cours"), format: compact, etiquettesX: (i) => libelleAnnee(i, E),
+    lignes: [{ valeur: coutMoyen, couleur: COULEURS.nuit, texte: LANGUE === "en" ? "average cost" : "prix de revient moyen", pointille: true }],
+    infobulle: (i) => bulleQuantiles(r.eventail_cours, i, moisTexte(i), euros),
+  });
+  grapheEventail($("g-capital"), r.fonds_propres, {
+    libelle: t("res.g.capital"), format: compact, etiquettesX: (i) => String(ANNEE + i),
+    couleurs: [COULEURS.bleuClair, "#B7C7E0", COULEURS.nuit],
+    lignes: [{ valeur: s.minimum_amf, couleur: COULEURS.rouge, texte: t("info.minimum"), dessous: true, epaisseur: 2 },
+             { valeur: s.seuil_liquide, couleur: COULEURS.orange, texte: "130 %", pointille: true }],
+    infobulle: (i) => bulleQuantiles(r.fonds_propres, i, "31/12/" + (ANNEE + i), euros),
+  });
+  const lignesLiq = Number(P.tresorerie_minimum) > 0 ? [{ valeur: Number(P.tresorerie_minimum), couleur: COULEURS.orange, texte: t("p.tresorerie_minimum"), pointille: true }] : [{ valeur: 0, couleur: COULEURS.rouge, texte: "0 €", dessous: true }];
+  grapheEventail($("g-liquidite"), r.tresorerie_mensuelle, {
+    libelle: t("res.g.liquidite"), format: compact, etiquettesX: (i) => libelleAnnee(i, E), lignes: lignesLiq,
+    infobulle: (i) => bulleQuantiles(r.tresorerie_mensuelle, i, moisTexte(i), euros),
+  });
+  grapheHistogramme($("g-risque"), r.histogramme_marge_min, {
+    libelle: t("res.g.risque"), format: compact, seuil: { valeur: 0, texte: t("info.minimum") },
+    couleur: (a, z) => (z <= 0 ? COULEURS.rouge : a < 0.3 * s.minimum_amf ? COULEURS.orange : COULEURS.turquoise),
+  });
+  const sel = $("annee-histo");
+  sel.value = String(etat.anneeHisto);
+  const histo = () => {
+    etat.anneeHisto = Number(sel.value);
+    const h = r.histogrammes_resultat_btc[etat.anneeHisto];
+    grapheHistogramme($("g-resultat"), h, { libelle: t("res.g.resultat"), format: compact });
+    $("g-resultat-note").textContent = t("res.zero", { p: pct(h.part_zero) });
+  };
+  sel.addEventListener("change", histo);
+  histo();
+
+  const mc = s.mois_couverts_quantiles, last = E - 1;
+  const lignes = [
+    [t("res.l.mois"), nombre(mc["50"][0], 1) + " → " + nombre(mc["50"][last], 1)],
+    [t("res.l.mois_p5"), nombre(mc["5"][0], 1) + " → " + nombre(mc["5"][last], 1)],
+    [t("res.l.vente"), pct(s.proba_vente_forcee)],
+    [t("res.l.vente_impot"), pct(s.proba_vente_impot)],
+    [t("res.l.vente_options"), pct(s.proba_vente_options)],
+    [t("res.l.vente_exploitation"), pct(s.proba_vente_exploitation)],
+    [t("res.l.vente_mediane"), euros(s.vente_forcee_mediane_si_vente)],
+    [t("res.l.volontaire"), euros(s.ventes_volontaires_mediane)],
+    [t("res.l.defaut"), pct(s.proba_defaut_tresorerie)],
+  ];
+  $("t-liquidite").innerHTML = lignes.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
+  const A = cmp.A, B = cmp.B;
+  const ab = (nom, a, b, f, ec = true) => `<tr><td>${nom}</td><td>${f(a)}</td><td>${f(b)}</td><td>${ec && a != null && b != null ? f(b - a) : "—"}</td></tr>`;
+  $("t-ab").innerHTML = ab(t("res.l.is_cumule"), A.impot_cumule_median, B.impot_cumule_median, compact)
+    + ab(t("res.l.is_p95"), A.impot_cumule_p95, B.impot_cumule_p95, compact)
+    + ab(t("res.l.vente"), A.proba_vente_forcee, B.proba_vente_forcee, (x) => pct(x))
+    + ab(t("res.l.annee"), A.annee_vente_probable, B.annee_vente_probable, (x) => x ?? "—", false)
+    + ab(t("res.l.sous_min"), A.proba_sous_minimum, B.proba_sous_minimum, (x) => pct(x))
+    + ab(t("res.l.marge_p5"), A.marge_min_p5, B.marge_min_p5, compact)
+    + ab(t("res.l.seuil"), A.proba_sous_seuil_liquide, B.proba_sous_seuil_liquide, (x) => pct(x));
+  const fm = cmp[lecture].fiscal_median;
+  $("t-fiscal").innerHTML = Object.keys(fm).map((cle) => `<tr class="${cle === "impot" ? "fort" : ""}"><td>${t("res.l." + cle)}</td>${fm[cle].map((x) => `<td class="${x < 0 ? "negatif" : ""}">${euros(x)}</td>`).join("")}</tr>`).join("");
+}
+
+/* Synthèse rédigée à partir des chiffres calculés. */
+function resumeTexte(r) {
+  const s = r.synthese, E = s.exercices.length, fin = s.exercices[E - 1], P = etat.parametresResultats || etat.params;
+  const marge = s.marge_quantiles["50"][E - 1], ps = s.proba_sous_minimum, pv = s.proba_vente_forcee;
+  const lect = P.lecture_fiscale, autre = lect === "A" ? "B" : "A", c = r.comparaison;
+  const motifs = [["impot", s.proba_vente_impot], ["options", s.proba_vente_options], ["exploitation", s.proba_vente_exploitation]].sort((a, b) => b[1] - a[1]);
+  const en = LANGUE === "en";
+  const motif = { impot: en ? "paying tax" : "le paiement de l'impôt", options: en ? "option payments" : "les options", exploitation: en ? "operating costs" : "l'exploitation" }[motifs[0][0]];
+  const out = [];
+  if (ps < 0.05) out.push(en ? `Under the central scenario, regulatory own funds remain above the estimated AMF minimum of ${euros(s.minimum_amf)}, with a median headroom of ${compact(marge)} at the end of ${fin}. Own funds fall below the minimum in ${pct(ps)} of paths.`
+    : `Dans le scénario central, les fonds propres réglementaires restent au-dessus du minimum AMF estimé de ${euros(s.minimum_amf)}, avec une marge médiane de ${compact(marge)} fin ${fin}. Ils passent sous le minimum dans ${pct(ps)} des trajectoires.`);
+  else out.push(en ? `Own funds fall below the estimated AMF minimum of ${euros(s.minimum_amf)} at one year-end or more in ${pct(ps)} of paths. The median headroom at the end of ${fin} is ${compact(marge)}, but severe Bitcoin declines can erase it through provisions.`
+    : `Les fonds propres passent sous le minimum AMF estimé de ${euros(s.minimum_amf)} à au moins une clôture dans ${pct(ps)} des trajectoires. La marge médiane fin ${fin} est de ${compact(marge)}, mais une forte baisse du bitcoin peut l'effacer par les provisions.`);
+  out.push(pv > 0 ? (en ? `Bitcoin has to be sold to meet a cash outflow in ${pct(pv)} of paths, mainly for ${motif}. Cash covers a median of ${nombre(s.mois_couverts_quantiles["50"][0], 1)} months of overheads at the end of ${s.exercices[0]}.`
+      : `Une vente de bitcoin est nécessaire pour couvrir un décaissement dans ${pct(pv)} des trajectoires, surtout pour ${motif}. La trésorerie couvre en médiane ${nombre(s.mois_couverts_quantiles["50"][0], 1)} mois de frais généraux fin ${s.exercices[0]}.`)
+    : (en ? `No forced Bitcoin sale occurs in any path: cash covers a median of ${nombre(s.mois_couverts_quantiles["50"][0], 1)} months of overheads at the end of ${s.exercices[0]}.`
+      : `Aucune trajectoire n'impose de vendre du bitcoin : la trésorerie couvre en médiane ${nombre(s.mois_couverts_quantiles["50"][0], 1)} mois de frais généraux fin ${s.exercices[0]}.`));
+  out.push(en ? `Under tax reading ${lect}, median cumulative tax is ${compact(c[lect].impot_cumule_median)}. Under reading ${autre}, it would be ${compact(c[autre].impot_cumule_median)} and the probability of a forced sale ${pct(c[autre].proba_vente_forcee)}.`
+    : `En lecture fiscale ${lect}, l'IS cumulé médian est de ${compact(c[lect].impot_cumule_median)}. En lecture ${autre}, il serait de ${compact(c[autre].impot_cumule_median)} et la probabilité de vente forcée de ${pct(c[autre].proba_vente_forcee)}.`);
+  out.push(en ? `In a severe case (95th percentile), total treasury falls by ${pct(s.drawdown_tresorerie_quantiles[1], 0)} from its peak.`
+    : `Dans un cas sévère (95e centile), la trésorerie totale recule de ${pct(s.drawdown_tresorerie_quantiles[1], 0)} depuis son plus haut.`);
+  return out;
+}
+
+/* ---------- Stress tests et sensibilité ---------- */
+const ORDRE_STRESS = ["correction", "baissier", "severe", "extreme", "haussier", "personnalise"];
+const LIGNES_STRESS = ["choc", "cours_final", "valeur_btc", "valeur_portefeuille", "ecart_evaluation", "provision", "resultat_comptable", "resultat_fiscal", "impot", "tresorerie_apres_is", "fonds_propres_reglementaires", "marge_reglementaire", "btc_vendus"];
+function tableStress(st) {
+  const noms = ORDRE_STRESS.filter((n) => st[n]);
+  const fmt = (cle, v) => cle === "choc" ? (v > 0 ? "+" : "") + pct(v, 0) : cle === "btc_vendus" ? nombre(v, 3) : euros(v);
+  return `<table class="donnees"><caption>${t("stress.titre")}</caption><thead><tr><th scope="col"></th>${noms.map((n) => `<th scope="col">${t("stress." + n)}</th>`).join("")}</tr></thead><tbody>
+    ${LIGNES_STRESS.map((cle) => `<tr class="${cle === "marge_reglementaire" ? "fort" : ""}"><td>${t("stress.l." + cle)}</td>${noms.map((n) => `<td class="${(cle === "marge_reglementaire" || cle === "ecart_evaluation") && st[n][cle] < 0 ? "negatif" : ""}">${fmt(cle, st[n][cle])}${cle === "btc_vendus" && st[n].defaut_tresorerie ? " ⚠" : ""}</td>`).join("")}</tr>`).join("")}
+  </tbody></table>`;
+}
+function rendreStress() {
+  const v = $("vue-stress");
+  v.innerHTML = `<h1>${t("stress.titre")}</h1><p class="intro">${t("stress.intro")}</p>
+    <div class="actions" style="margin-bottom:16px"><label class="champ" style="max-width:220px"><span>${t("stress.perso")}</span><input type="number" id="choc-perso" step="5" min="-95"></label>
+    <button type="button" class="btn accent" id="stress-lancer" style="align-self:flex-end">${t("stress.lancer")}</button></div>
+    <div class="tableau" id="t-stress" style="margin-bottom:24px"></div>
+    <div class="carte"><div class="graphe-entete"><h2 style="margin:0">${t("stress.matrice")}</h2>
+      <div class="bascule" role="group"><button type="button" data-matrice="marge">${t("stress.vue.marge")}</button><button type="button" data-matrice="besoin">${t("stress.vue.besoin")}</button></div></div>
+      <p class="aide" id="matrice-intro"></p><div id="matrice" style="overflow-x:auto"></div><p class="aide" id="matrice-legende" style="margin:8px 0 0"></p></div>`;
+  const ip = $("choc-perso");
+  ip.value = etat.params.choc_perso;
+  ip.addEventListener("input", () => { etat.params.choc_perso = ip.value === "" ? "" : Number(ip.value); enregistrerBrouillon(); });
+  const b = $("stress-lancer");
+  b.disabled = !etat.pret || etat.calcul;
+  b.addEventListener("click", async () => {
+    let p; try { p = parametresMoteur(); } catch (e) { afficherEtat(e.message, true); return; }
+    b.disabled = true;
+    try {
+      afficherEtat(`${t("etat.calcul")} : ${t("etape.stress")}`, false, 0.3);
+      etat.stress = await appeler("stress", p);
+      afficherEtat(`${t("etat.calcul")} : ${t("etape.sensibilite")}`, false, 0.7);
+      etat.sensibilite = await appeler("sensibilite", p);
+      afficherEtat("");
+      rendreStress();
+    } catch (e) { afficherEtat(t("etat.erreur") + e.message, true); } finally { b.disabled = false; }
+  });
+  $("t-stress").innerHTML = etat.stress ? tableStress(etat.stress) : `<p class="vide" style="padding:20px;margin:0">${t("res.vide")}</p>`;
+  document.querySelectorAll("[data-matrice]").forEach((x) => {
+    x.setAttribute("aria-pressed", x.dataset.matrice === etat.vueMatrice);
+    x.addEventListener("click", () => { etat.vueMatrice = x.dataset.matrice; rendreStress(); });
+  });
+  const m = etat.sensibilite;
+  if (!m) return;
+  const minimum = etat.exigence ? etat.exigence.minimum : (etat.resultats ? etat.resultats.synthese.minimum_amf : 0);
+  $("matrice-intro").textContent = t("stress.matrice.intro", { t: euros(m.tresorerie_totale), a: pct(m.allocation_actuelle, 0) });
+  const lignes = m.allocations.map((a) => pct(a, 0));
+  const cols = m.chocs.map((c) => (c > 0 ? "+" : "") + pct(c, 0));
+  if (etat.vueMatrice === "marge") {
+    carteChaleur($("matrice"), lignes, cols, m.marge,
+      (v) => v < 0 ? { fond: "#F4CFCB", texte: "#7A1810" } : v < 0.3 * minimum ? { fond: "#FBE3C7", texte: "#6E3A07" } : { fond: "#DDF1F0", texte: "#0B4F50" },
+      (v) => compact(v), { libelle: t("stress.vue.marge"), coin: `${t("stress.allocation")} \\ ${t("stress.variation")}` });
+    $("matrice-legende").textContent = t("stress.legende.marge");
+  } else {
+    carteChaleur($("matrice"), lignes, cols, m.besoin_liquidite,
+      (v, i, j) => m.defaut[i][j] ? { fond: "#F4CFCB", texte: "#7A1810" } : v > 0 ? { fond: "#FBE3C7", texte: "#6E3A07" } : { fond: "#F1F3F6", texte: "#3B4556" },
+      (v, i, j) => m.defaut[i][j] ? t("stress.defaut") : compact(v), { libelle: t("stress.vue.besoin"), coin: `${t("stress.allocation")} \\ ${t("stress.variation")}` });
+    $("matrice-legende").textContent = t("stress.legende.besoin");
+  }
+}
+
+/* ---------- Couverture ---------- */
+function rendreCouverture() {
+  const v = $("vue-couverture");
+  v.innerHTML = `<h1>${t("couv.titre")}</h1><p class="intro">${t("couv.intro")}</p>`;
+  const col = document.createElement("div"); col.className = "deux-col";
+  const principal = document.createElement("div"); principal.className = "principal";
+  const cote = document.createElement("aside"); cote.className = "cote";
+  principal.innerHTML = `<div class="carte graphe"><div class="graphe-entete"><h2 style="margin:0">${t("couv.profil")}</h2><span id="prime-texte"></span></div>
+      <div id="g-profil"></div><div class="legende"><span><span class="puce" style="background:#8D96A6"></span>${t("couv.seul")}</span><span><span class="puce" style="background:${COULEURS.turquoise}"></span>${t("couv.avec")}</span></div></div>
+    <div class="tableau" id="t-protections"></div>
+    <div class="avertissement"><b>${t("couv.avert.titre")}</b>${t("couv.avert")}</div>`;
+  const fs = document.createElement("fieldset");
+  fs.innerHTML = `<legend>${t("cat.couverture")}</legend>`;
+  SCHEMA.filter((f) => f.cat === "couverture").forEach((f) => { const c = champ(f); if (c) fs.appendChild(c); });
+  cote.appendChild(fs);
+  const b = boutonLancer(t("couv.comparer"));
+  cote.appendChild(b);
+  col.append(principal, cote);
+  v.appendChild(col);
+  majProfil();
+  const r = etat.resultats;
+  if (!r) { $("t-protections").innerHTML = `<p style="padding:20px;margin:0">${t("res.vide")}</p>`; return; }
+  const P = r.protections, cols = ["aucune", "puts", "collar", "calls"];
+  const f = { proba_sous_minimum: (x) => pct(x), marge_min_p5: compact, provision_max_p95: compact, proba_vente_forcee: (x) => pct(x), proba_vente_forcee_B: (x) => pct(x),
+    prime_nette_par_an: euros, frais_par_an: euros, hausse_abandonnee_mediane: euros, drawdown_tresorerie_p95: (x) => pct(x, 0) };
+  $("t-protections").innerHTML = `<table class="donnees"><caption>${t("couv.t.titre")}</caption><thead><tr><th scope="col"></th>${cols.map((c) => `<th scope="col">${t("p.strategie." + c)}</th>`).join("")}</tr></thead>
+    <tbody>${Object.keys(f).map((cle) => `<tr><td>${t("couv.l." + cle)}</td>${cols.map((c) => `<td>${f[cle](P[c][cle])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+let minuterieProfil = null;
+function majProfil() {
+  const box = $("g-profil");
+  if (!box) return;
+  clearTimeout(minuterieProfil);
+  minuterieProfil = setTimeout(async () => {
+    const p = etat.params;
+    const c = { strategie: p.strategie, k_put: Number(p.k_put) / 100, k_call: Number(p.k_call) / 100 };
+    let prime = 0, frais = 0;
+    if (etat.pret && p.strategie !== "aucune") {
+      try { const x = await appeler("primes", parametresMoteur()); prime = x.prime; frais = x.frais; } catch (_) { /* paramètres incomplets */ }
+    }
+    grapheProfil(box, c, prime, frais, { libelle: t("couv.profil"), axe: LANGUE === "en" ? "Price at expiry, % of opening price" : "Cours à l'échéance, en % du cours d'ouverture" });
+    $("prime-texte").textContent = p.strategie === "aucune" ? "" : t(prime >= 0 ? "couv.prime.payee" : "couv.prime.recue", { p: pct(Math.abs(prime)) });
+  }, 150);
+}
+
+/* ---------- Méthodologie ---------- */
+function rendreMethodologie() {
+  const v = $("vue-methodologie");
+  const legende = ["officiel", "hypothese", "fiscal", "simplification"].map((k) => `<span class="badge ${k}">${t("meth.type." + k)}</span>`).join(" ");
+  v.innerHTML = `<h1>${t("meth.titre")}</h1><p class="intro">${t("meth.intro")}</p><p>${legende}</p>` + METHODOLOGIE.map((sec) => `
+    <div class="tableau" style="margin-bottom:16px"><table class="donnees"><caption>${sec.section[LANGUE]}</caption>
+      <thead><tr><th scope="col">${t("meth.col.regle")}</th><th scope="col" style="text-align:left">${t("meth.col.source")}</th><th scope="col">${t("meth.col.verif")}</th><th scope="col" style="text-align:left">${t("meth.col.simpl")}</th></tr></thead>
+      <tbody>${sec.regles.map((r) => `<tr><td><span class="badge ${r.type}">${t("meth.type." + r.type)}</span><br>${r[LANGUE]}</td>
+        <td style="text-align:left;white-space:normal;font-family:var(--sans)">${r.url ? `<a href="${r.url}">${r.source}</a>` : r.source}</td><td>${r.verif}</td>
+        <td style="text-align:left;white-space:normal;font-family:var(--sans)">${r.simpl[LANGUE]}</td></tr>`).join("")}</tbody></table></div>`).join("")
+    + `<button type="button" class="btn secondaire" id="meth-yadan">${t("info.yadan")}</button>`;
+  $("meth-yadan").addEventListener("click", ouvrirYadan);
+}
+
+/* ---------- Exemple des 3 BTC ---------- */
+async function ouvrirYadan() {
+  if (!etat.pret) return;
+  const ex = await appeler("exemple_yadan", {});
+  const bloc = (cle, d) => `<div class="tableau"><table class="donnees"><caption>${t("yadan." + cle)}<br><span class="aide" style="font-weight:400">${t("yadan." + cle + ".note")}</span></caption>
+    <thead><tr><th scope="col">${t("j.date")}</th><th scope="col">${t("j.compte")}</th><th scope="col" style="text-align:left">${t("j.libelle")}</th><th scope="col">${t("j.debit")}</th><th scope="col">${t("j.credit")}</th></tr></thead>
+    <tbody>${d.journal.map((e) => `<tr><td>${e.date}</td><td>${e.compte}</td><td style="text-align:left;font-family:var(--sans);white-space:normal">${echapper(e.libelle)}</td><td>${e.debit ? euros(e.debit) : ""}</td><td>${e.credit ? euros(e.credit) : ""}</td></tr>`).join("")}</tbody></table>
+    <p style="padding:10px 18px;margin:0">${t("yadan.ecart", { c: d.cloture.ecart >= 0 ? "4752" : "4742" })} : <b>${euros(Math.abs(d.cloture.ecart))}</b> · ${t("yadan.effet")} : <b>${euros(d.effet_resultat)}</b></p></div>`;
+  $("dialogue-contenu").innerHTML = `<div class="graphe-entete"><h1 id="dialogue-titre" style="margin:0">${t("yadan.titre")}</h1><button type="button" class="btn secondaire petit" id="fermer-dialogue">${t("commun.fermer")}</button></div>
+    <p class="intro" style="margin:0">${t("yadan.intro")}</p><div class="grille g2">${bloc("texte", ex.texte)}${bloc("article", ex.article)}</div>`;
+  $("fermer-dialogue").addEventListener("click", () => $("dialogue").close());
+  $("dialogue").showModal();
+}
+
+/* ---------- Réglages et sauvegardes ---------- */
+function simulations() { return stock.lire(CLES.simulations, []); }
+function enregistrerSimulation() {
+  if (!etat.resultats) return;
+  const liste = simulations();
+  const nom = prompt(t("reg.nom"), `${t("app.court")} ${new Date().toLocaleString(locale())}`);
+  if (!nom) return;
+  const r = etat.resultats, s = r.synthese;
+  liste.unshift({ id: Date.now(), nom: nom.slice(0, 80), date: new Date().toISOString(), params: etat.parametresResultats,
+    kpis: kpis(r), minimum: s.minimum_amf, impot_A: r.comparaison.A.impot_cumule_median, impot_B: r.comparaison.B.impot_cumule_median,
+    exercices: s.exercices, n: s.n_trajectoires });
+  stock.ecrire(CLES.simulations, liste.slice(0, 50));
+  afficherEtat(t("reg.enregistree", { n: nom }));
+  setTimeout(() => afficherEtat(""), 3000);
+}
+function telecharger(nom, texte) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([texte], { type: "application/json" }));
+  a.download = nom;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function rendreReglages() {
+  const v = $("vue-reglages");
+  const liste = simulations();
+  v.innerHTML = `<h1>${t("reg.titre")}</h1>
+    <div class="grille g2" style="margin-bottom:20px"><div class="carte"><h2>${t("langue.label")} · ${t("mode.label")}</h2>
+      <div class="actions"><div class="bascule" role="group" aria-label="${t("langue.label")}"><button type="button" data-l="fr">Français</button><button type="button" data-l="en">English</button></div>
+      <div class="bascule" role="group" aria-label="${t("mode.label")}"><button type="button" data-m="simplifie">${t("mode.simplifie")}</button><button type="button" data-m="expert">${t("mode.expert")}</button></div></div></div>
+    <div class="carte"><h2>${t("reg.exporter")}</h2><div class="actions"><button type="button" class="btn secondaire petit" id="exp-params">${t("reg.exporter")}</button>
+      <label class="btn secondaire petit" style="cursor:pointer">${t("reg.importer")}<input type="file" accept="application/json,.json" id="imp-params" class="sr-only"></label></div>
+      <p class="aide" style="margin:10px 0 0">${t("reg.local")}</p></div></div>
+    <h2>${t("reg.sauvegardes")}</h2>
+    <div class="liste-sim" id="liste-sim">${liste.length ? "" : `<p class="aide">${t("reg.aucune")}</p>`}</div>
+    <div class="actions" style="margin:12px 0"><button type="button" class="btn petit" id="comparer" ${liste.length < 2 ? "disabled" : ""}>${t("reg.comparer")}</button></div>
+    <div id="comparaison"></div>`;
+  v.querySelectorAll("[data-l]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.l === LANGUE); b.addEventListener("click", () => { LANGUE = b.dataset.l; stock.ecrire(CLES.prefs, { mode: etat.mode, langue: LANGUE }); rendre(); }); });
+  v.querySelectorAll("[data-m]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.m === etat.mode); b.addEventListener("click", () => { etat.mode = b.dataset.m; stock.ecrire(CLES.prefs, { mode: etat.mode, langue: LANGUE }); rendre(); }); });
+  $("exp-params").addEventListener("click", () => telecharger("parametres-tresorerie-bitcoin.json", JSON.stringify({ format: "tresorerie-bitcoin-2027", version: 2, params: etat.params }, null, 2)));
+  $("imp-params").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      const p = d.params || d;
+      if (typeof p !== "object" || !Array.isArray(p.lots)) throw new Error();
+      const propres = {};
+      for (const k of Object.keys(DEFAUTS)) if (k in p) propres[k] = k === "lots" ? p.lots.map(([q, c]) => [Number(q), Number(c)]) : p[k];
+      etat.params = { ...DEFAUTS, ...propres }; enregistrerBrouillon(); majExigence();
+      afficherEtat(t("reg.import_ok"));
+    } catch (_) { afficherEtat(t("reg.import_ko"), true); }
+  });
+  const box = $("liste-sim");
+  liste.forEach((sim) => {
+    const d = document.createElement("div");
+    d.className = "sim";
+    d.innerHTML = `<input type="checkbox" aria-label="${echapper(sim.nom)}" data-id="${sim.id}"><span class="nom">${echapper(sim.nom)}</span>
+      <span class="date">${new Date(sim.date).toLocaleString(locale())}</span>
+      <button type="button" class="btn secondaire petit" data-a="charger">${t("reg.charger")}</button>
+      <button type="button" class="btn secondaire petit" data-a="renommer">${t("reg.renommer")}</button>
+      <button type="button" class="btn secondaire petit" data-a="exporter">${t("reg.exporter")}</button>
+      <button type="button" class="btn secondaire petit" data-a="supprimer">${t("reg.supprimer")}</button>`;
+    d.querySelector('[data-a="charger"]').addEventListener("click", () => { etat.params = { ...DEFAUTS, ...sim.params }; enregistrerBrouillon(); majExigence(); etat.etape = 4; aller("simulation"); });
+    d.querySelector('[data-a="renommer"]').addEventListener("click", () => {
+      const n = prompt(t("reg.nom"), sim.nom); if (!n) return;
+      const l = simulations(); const x = l.find((y) => y.id === sim.id); if (x) x.nom = n.slice(0, 80); stock.ecrire(CLES.simulations, l); rendreReglages();
+    });
+    d.querySelector('[data-a="exporter"]').addEventListener("click", () => telecharger(`simulation-${sim.id}.json`, JSON.stringify({ format: "tresorerie-bitcoin-2027", version: 2, nom: sim.nom, params: sim.params }, null, 2)));
+    d.querySelector('[data-a="supprimer"]').addEventListener("click", () => {
+      if (!confirm(t("reg.confirmer_suppr", { n: sim.nom }))) return;
+      stock.ecrire(CLES.simulations, simulations().filter((y) => y.id !== sim.id)); rendreReglages();
+    });
+    box.appendChild(d);
+  });
+  $("comparer").addEventListener("click", () => {
+    const ids = [...box.querySelectorAll("input:checked")].map((i) => Number(i.dataset.id));
+    const choix = simulations().filter((s) => ids.includes(s.id)).slice(0, 4);
+    if (choix.length < 2) { $("comparaison").innerHTML = `<p class="aide">${t("reg.selection")}</p>`; return; }
+    const lignes = [
+      [t("res.kpi.marge"), (s) => compact(s.kpis.marge)], [t("res.kpi.seuil"), (s) => pct(s.kpis.seuil)], [t("res.kpi.vente"), (s) => pct(s.kpis.vente)],
+      [t("res.kpi.drawdown"), (s) => pct(s.kpis.dd, 0)], [t("info.minimum"), (s) => euros(s.minimum)], ["IS A", (s) => compact(s.impot_A)], ["IS B", (s) => compact(s.impot_B)],
+      [t("p.lecture_fiscale"), (s) => s.params.lecture_fiscale], [t("p.modele"), (s) => t("p.modele." + s.params.modele)],
+      [t("p.capitaux_propres"), (s) => euros(s.params.capitaux_propres)], [t("p.tresorerie_eur"), (s) => euros(s.params.tresorerie_eur)],
+      [t("p.lots"), (s) => nombre(s.params.lots.reduce((a, [q]) => a + q, 0), 3) + " BTC"], [t("p.cours_depart"), (s) => euros(s.params.cours_depart)],
+    ];
+    $("comparaison").innerHTML = `<div class="tableau"><table class="donnees"><caption>${t("reg.comparaison")}</caption><thead><tr><th scope="col"></th>${choix.map((s) => `<th scope="col">${echapper(s.nom)}</th>`).join("")}</tr></thead>
+      <tbody>${lignes.map(([nom, f]) => `<tr><td>${nom}</td>${choix.map((s) => `<td>${f(s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  });
+}
+
+/* ---------- Rapport PDF (impression du navigateur) ---------- */
+function exporterRapport() {
+  const r = etat.resultats;
+  if (!r) return;
+  const s = r.synthese, P = etat.parametresResultats, E = s.exercices.length, ex = s.exigence;
+  const tab = (lignes, entetes) => `<table>${entetes ? `<thead><tr>${entetes.map((e) => `<th>${e}</th>`).join("")}</tr></thead>` : ""}<tbody>${lignes.map((l) => `<tr>${l.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  const params = (ids) => tab(ids.map((id) => [echapper(libelle(PAR_ID[id])), echapper((() => { const sauve = etat.params; etat.params = P; const v = valeurAffichee(PAR_ID[id]); etat.params = sauve; return v; })())]));
+  const d = (() => { const sauve = etat.params; etat.params = P; const x = derives(); etat.params = sauve; return x; })();
+  const graphe = (id) => { const g = $(id); return g && g.querySelector("svg") ? `<div class="graphe-rapport">${g.querySelector("svg").outerHTML}</div>` : ""; };
+  const sources = METHODOLOGIE.flatMap((sec) => sec.regles).filter((x) => x.url).map((x) => [x.source, x.url]);
+  const uniques = [...new Map(sources.map(([a, b]) => [b, a])).entries()];
+  const limites = METHODOLOGIE.flatMap((sec) => sec.regles).filter((x) => x.type === "simplification" || x.type === "fiscal").map((x) => `<li>${x[LANGUE]} ${x.simpl[LANGUE] !== "—" ? "— " + x.simpl[LANGUE] : ""}</li>`).join("");
+  const C = r.comparaison;
+  $("rapport").innerHTML = `<h1>${t("rap.titre")}</h1><p>${t("rap.genere", { d: new Date().toLocaleString(locale()) })}</p>
+    ${resumeTexte(r).map((x) => `<p>${x}</p>`).join("")}
+    <h2>1. ${t("rap.s1")}</h2>${params(["statut", "capitaux_propres", "frais_generaux", "encours_geres", "resultat_hors_btc", "deductions_prudentielles", "tresorerie_eur"])}
+    ${tab([[t("info.valeur"), euros(d.vv)], [t("info.cout"), euros(d.cout)], [t("info.latent"), euros(d.ecart)], [t("info.part"), pct(d.part)]])}
+    <h2>2. ${t("rap.s2")}</h2>${params(["cours_depart", "n_exercices", "n_trajectoires", "modele", P.modele === "historique" ? "tendance_historique" : "volatilite", "graine", "tresorerie_minimum", "vente_volontaire"])}
+    <h2>3. ${t("rap.s3")}</h2>${params(["methode", "frais_cession"])}<p>${t("info.comptes")}</p>
+    <h2>4. ${t("rap.s4")}</h2>${params(["lecture_fiscale", "taux_is", "taux_reduit_pme", "contribution_sociale", "provision_deductible", "deficit_reporte"])}
+    ${tab(Object.keys(C[P.lecture_fiscale].fiscal_median).map((k) => [t("res.l." + k), ...C[P.lecture_fiscale].fiscal_median[k].map(euros)]), ["", ...s.exercices])}
+    <h2>5. ${t("rap.s5")}</h2>${tab([[t("p.statut"), echapper(ex.libelle)], ["125 000 € + 0,02 %", euros(ex.complement_encours)], ["¼ " + t("p.frais_generaux").toLowerCase(), euros(ex.quart_frais_generaux)], [t("info.minimum"), euros(ex.minimum)], [t("info.seuil"), euros(ex.seuil_placement)]])}
+    <h2>6. ${t("rap.s6")}</h2>
+    ${tab([[t("res.kpi.marge"), compact(kpis(r).marge)], [t("res.l.marge_p5"), compact(s.marge_min_quantiles[0])], [t("res.kpi.seuil"), pct(s.proba_sous_minimum)], [t("res.kpi.vente"), pct(s.proba_vente_forcee)], [t("res.kpi.drawdown"), pct(s.drawdown_tresorerie_quantiles[1], 0)], [t("res.l.is_cumule") + " (A)", compact(C.A.impot_cumule_median)], [t("res.l.is_cumule") + " (B)", compact(C.B.impot_cumule_median)]])}
+    ${graphe("g-cours")}${graphe("g-capital")}
+    <h2>7. ${t("rap.s7")}</h2>${etat.stress ? tableStress(etat.stress).replace('class="donnees"', "") : `<p>${t("rap.non_calcule")}</p>`}
+    <h2>8. ${t("rap.s8")}</h2>${$("t-liquidite") ? `<table><tbody>${$("t-liquidite").innerHTML}</tbody></table>` : ""}${graphe("g-liquidite")}
+    <h2>9. ${t("rap.s9")}</h2>${tab(["proba_sous_minimum", "marge_min_p5", "proba_vente_forcee_B", "prime_nette_par_an", "hausse_abandonnee_mediane"].map((k) => [t("couv.l." + k), ...["aucune", "puts", "collar", "calls"].map((c) => k.startsWith("proba") ? pct(r.protections[c][k]) : compact(r.protections[c][k]))]), ["", ...["aucune", "puts", "collar", "calls"].map((c) => t("p.strategie." + c))])}
+    <p>${t("couv.avert")}</p>
+    <h2>10. ${t("rap.s10")}</h2><ul>${limites}</ul>
+    <h2>11. ${t("rap.s11")}</h2><ul>${uniques.map(([url, nom]) => `<li>${nom} : ${url}</li>`).join("")}</ul>`;
+  window.print();
+}
+
+/* ---------- Démarrage ---------- */
+afficherEtat(t("etat.chargement"));
+demarrerMoteur();
+rendre();
+afficherVue(location.hash.slice(1) || "accueil");

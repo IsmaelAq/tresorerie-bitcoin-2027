@@ -219,3 +219,10 @@ def exemple_yadan() -> str:
             "effet_resultat": r.charges_et_produits(),
         }
     return json.dumps(sortie)
+
+
+def primes(params_json: str) -> str:
+    """Prime théorique nette et frais, en fraction du cours, pour la stratégie affichée."""
+    d = json.loads(params_json)
+    c = _couverture(d.get("couverture", {}), d.get("couverture", {}).get("strategie_affichee"))
+    return json.dumps({"prime": c.prime_nette_relative(), "frais": c.frais_relatifs()})
