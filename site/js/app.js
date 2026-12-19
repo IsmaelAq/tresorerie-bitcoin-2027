@@ -532,8 +532,9 @@ function carteKpi(cle, titre, valeur, texte, niv, d) {
 }
 function libelleAnnee(i, E) { return i % 12 === 0 ? (i === 0 ? "31/12/" + ANNEE : String(ANNEE + i / 12)) : null; }
 function moisTexte(i) {
-  const d = new Date(Date.UTC(ANNEE, 11, 31));
-  d.setUTCMonth(d.getUTCMonth() + i);
+  // Mois i compté depuis décembre de l'année de départ (i = 4 : avril). Premier jour du mois :
+  // partir du 31 décembre et ajouter des mois débordait (31 avril → mai).
+  const d = new Date(Date.UTC(ANNEE, 11 + i, 1));
   return new Intl.DateTimeFormat(locale(), { month: "short", year: "numeric", timeZone: "UTC" }).format(d);
 }
 function bulleQuantiles(q, i, titre, format) {

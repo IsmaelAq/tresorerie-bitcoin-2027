@@ -138,7 +138,7 @@ const T = () => w.__test;
   await attendre(400);
   const ta = T().etat().stress.scenarios.trou_air;
   verifier(ta.mois_alerte_tresorerie === 3 && ta.mois_vente_forcee === 4 && ta.marge_reglementaire > 0, `cas trou d'air : alerte en mars, vente en avril, clôture au-dessus du minimum (${ta.mois_alerte_tresorerie}, ${ta.mois_vente_forcee})`);
-  verifier(/alerte en mars 2027/.test(texte("treso-mois-texte")), "cas trou d'air : phrase lisible pour le lecteur");
+  verifier(/alerte en mars 2027, vente forcée en avr\. 2027/.test(texte("treso-mois-texte")), "cas trou d'air : phrase lisible pour le lecteur (" + texte("treso-mois-texte").slice(0, 160) + ")");
   verifier(!echartsCharge || d.querySelector("#g-treso-mois svg"), "cas trou d'air : graphique de trésorerie mensuelle");
 
   // Feuille de route IA
